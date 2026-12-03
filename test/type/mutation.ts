@@ -6,6 +6,16 @@ export function useConfigMutation() {
   expectType<TriggerWithoutArgs<'key', any, string, never>>(trigger)
 }
 
+export function useProviderMutation() {
+  const { trigger, data } = useSWRMutation<string, Error, string, number>('key')
+  expectType<string | undefined>(data)
+  expectType<Promise<string>>(trigger(42))
+  // @ts-expect-error the configured argument is required
+  trigger()
+  // @ts-expect-error an explicit non-fetcher is still invalid
+  useSWRMutation('key', 42)
+}
+
 export function useOptimisticDataMutation() {
   // `optimisticData` is forwarded to the core mutate, which calls it with both
   // the committed data and the data currently displayed. Both parameters must
