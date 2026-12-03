@@ -103,6 +103,19 @@ export function useTestSuspense() {
 }
 
 export function useConditionalSuspense(condition: boolean) {
+  const tuple = condition ? (['/api'] as const) : null
+  useSWR<string>(tuple, ([url, arg]) => {
+    expectType<Equal<typeof arg, unknown>>(true)
+    return url
+  })
+  useSWR<string>(
+    () => tuple,
+    ([url, arg]) => {
+      expectType<Equal<typeof arg, unknown>>(true)
+      return url
+    }
+  )
+
   const key = condition ? '/api' : null
   const fetcher = async () => 'value'
   const paused = useSWR(key, fetcher, { suspense: true })

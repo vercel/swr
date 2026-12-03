@@ -451,10 +451,16 @@ export type ProviderConfiguration = {
  */
 export interface SWRHook
   extends
+    StrictSWRHook<ArgumentsTuple | (() => ArgumentsTuple)>,
+    StrictSWRHook<StrictKey>,
     BareSWRHook<() => ActiveKeyValue>,
     BareSWRHook<() => Arguments>,
     BareSWRHook<ActiveKeyValue>,
-    BareSWRHook<Key> {
+    BareSWRHook<Key> {}
+
+// Try enabled tuples first for the Suspense guarantee, then the original
+// conditional tuple default to preserve contextual typing of the fetcher.
+interface StrictSWRHook<DefaultKey extends Key> {
   /**
    * Basic usage with just a key. Requires a global fetcher to be configured,
    * or can be used for client-side state management without fetching.
@@ -469,7 +475,7 @@ export interface SWRHook
    * mutate({ theme: 'dark' })
    * ```
    */
-  <Data = any, Error = any, SWRKey extends Key = StrictKey>(
+  <Data = any, Error = any, SWRKey extends Key = DefaultKey>(
     key: SWRKey
   ): SWRResponse<Data, Error, any, SWRKey>
 
@@ -484,7 +490,7 @@ export interface SWRHook
    * )
    * ```
    */
-  <Data = any, Error = any, SWRKey extends Key = StrictKey>(
+  <Data = any, Error = any, SWRKey extends Key = DefaultKey>(
     key: SWRKey,
     fetcher: Fetcher<Data, SWRKey> | null
   ): SWRResponse<Data, Error, any, SWRKey>
@@ -504,7 +510,7 @@ export interface SWRHook
   <
     Data = any,
     Error = any,
-    SWRKey extends Key = StrictKey,
+    SWRKey extends Key = DefaultKey,
     SWROptions extends
       | SWRConfiguration<Data, Error, Fetcher<Data, SWRKey>>
       | undefined =
@@ -529,7 +535,7 @@ export interface SWRHook
   <
     Data = any,
     Error = any,
-    SWRKey extends Key = StrictKey,
+    SWRKey extends Key = DefaultKey,
     SWROptions extends
       | SWRConfiguration<Data, Error, Fetcher<Data, SWRKey>>
       | undefined =
@@ -560,7 +566,7 @@ export interface SWRHook
   <
     Data = any,
     Error = any,
-    SWRKey extends Key = StrictKey,
+    SWRKey extends Key = DefaultKey,
     SWROptions extends
       | SWRConfiguration<Data, Error, Fetcher<Data, SWRKey>>
       | undefined =
@@ -595,7 +601,7 @@ export interface SWRHook
   <
     Data = any,
     Error = any,
-    SWRKey extends Key = StrictKey,
+    SWRKey extends Key = DefaultKey,
     SWROptions extends
       | SWRConfiguration<Data, Error, Fetcher<Data, SWRKey>>
       | undefined =
@@ -852,11 +858,11 @@ export type Key = Arguments | (() => Arguments)
 export type StrictTupleKey = ArgumentsTuple | null | undefined | false
 
 /**
- * Enabled tuple key default. Conditional keys can still be inferred.
+ * Strict key type for internal use.
  *
  * @internal
  */
-type StrictKey = ArgumentsTuple | (() => ArgumentsTuple)
+type StrictKey = StrictTupleKey | (() => StrictTupleKey)
 /**
  * Callback function type for mutator operations.
  *
