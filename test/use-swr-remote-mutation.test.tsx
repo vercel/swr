@@ -1,12 +1,35 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import React, { useState, act } from 'react'
-import useSWR from 'swr'
+import useSWR, { SWRConfig } from 'swr'
 import useSWRMutation from 'swr/mutation'
 import { createKey, sleep, nextTick, createResponse } from './utils'
 
 const waitForNextTick = () => act(() => sleep(1))
 
 describe('useSWR - remote mutation', () => {
+  it('should use the configured fetcher when only the mutation key is passed', async () => {
+    const key = createKey()
+    const fetcher = jest.fn(
+      (_: string, { arg }: { arg: number }) => `saved ${arg}`
+    )
+    function Page() {
+      const { data, trigger } = useSWRMutation<string, Error, string, number>(
+        key
+      )
+      return <button onClick={() => trigger(42)}>{data || 'pending'}</button>
+    }
+    render(
+      <SWRConfig value={{ fetcher }}>
+        <Page />
+      </SWRConfig>
+    )
+    expect(fetcher).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('pending'))
+    await screen.findByText('saved 42')
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    expect(fetcher).toHaveBeenCalledWith(key, { arg: 42 })
+  })
+
   it('should return data after triggering', async () => {
     const key = createKey()
 
