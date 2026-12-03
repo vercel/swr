@@ -26,6 +26,29 @@ export function useDataErrorGeneric() {
   )
 }
 
+export function useCursorPagination() {
+  type Page = { next: string | null }
+  const fetchPage = async (_key: string): Promise<Page> => ({ next: null })
+
+  const { data } = useSWRInfinite((index, previousPageData) => {
+    expectType<Equal<Page | null, typeof previousPageData>>(true)
+    return index === 0 ? '/first' : previousPageData?.next
+  }, fetchPage)
+  expectType<Equal<Page[] | undefined, typeof data>>(true)
+
+  useSWRInfinite<Page>((index, previousPageData) => {
+    expectType<Equal<Page | null, typeof previousPageData>>(true)
+    return index === 0 ? '/first' : previousPageData?.next
+  }, fetchPage)
+
+  // An existing loader can narrow the annotation and handle page zero by index.
+  const getKey = (index: number, previous: Page) =>
+    index === 0 ? '/first' : previous.next
+  useSWRInfinite<Page>(getKey)
+  useSWRInfinite<Page>(getKey, { fetcher: fetchPage })
+  useSWRInfinite<Page>(getKey, fetchPage, {})
+}
+
 export function useString() {
   useSWR('/api/user', key => {
     expectType<Equal<'/api/user', typeof key>>(true)
