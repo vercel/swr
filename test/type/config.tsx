@@ -102,6 +102,27 @@ export function useTestSuspense() {
   expectType<string>(data4)
 }
 
+export function useConditionalSuspense(condition: boolean) {
+  const key = condition ? '/api' : null
+  const fetcher = async () => 'value'
+  const paused = useSWR(key, fetcher, { suspense: true })
+  expectType<Equal<typeof paused.data, string | undefined>>(true)
+  const deferred = useSWR(() => condition && '/api', fetcher, {
+    suspense: true
+  })
+  expectType<Equal<typeof deferred.data, string | undefined>>(true)
+  const filled = useSWR(key, fetcher, { suspense: true, fallbackData: 'value' })
+  expectType<Equal<typeof filled.data, string>>(true)
+  const explicit = useSWR<string, Error, { suspense: true }>(key, {
+    suspense: true
+  })
+  expectType<Equal<typeof explicit.data, string | undefined>>(true)
+  const explicitGetter = useSWR<string, Error, { suspense: true }>(() => key, {
+    suspense: true
+  })
+  expectType<Equal<typeof explicitGetter.data, string | undefined>>(true)
+}
+
 export function useTestFallbackData() {
   // Need to specify the type of Data returning from fetcher
 

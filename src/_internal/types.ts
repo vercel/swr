@@ -91,37 +91,29 @@ export type Fetcher<
       ? (arg: Arg) => FetcherResponse<Data>
       : never
 
+type EnabledKey<K> = [
+  Extract<K extends () => infer R ? R : K, null | undefined | false>
+] extends [never]
+  ? true
+  : false
+
 /**
- * Determines if data should block rendering based on suspense configuration.
- *
- * This conditional type is used internally to determine the return type of `data`
- * in SWRResponse. When suspense is enabled or fallbackData is provided, data
- * will never be undefined, allowing for non-nullable return types.
- *
- * The type resolution follows this logic:
- * 1. If global suspense is enabled → `true` (data never undefined)
- * 2. If no options provided → `false` (data can be undefined)
- * 3. If suspense is enabled in options → `true` (data never undefined)
- * 4. If fallbackData is provided → `true` (data never undefined)
- * 5. Otherwise → `false` (data can be undefined)
- *
- * @template Data - The data type
- * @template Options - The SWR configuration options
- * @returns `true` if data is guaranteed to be defined, `false` if it can be undefined
+ * Fallback data is available even for a disabled key. Suspense alone only
+ * guarantees data when the key starts a request. Without a key type, keep
+ * the standalone response type's existing behavior.
  * @internal
  */
 export type BlockingData<
   Data = any,
-  Options = SWRDefaultOptions<Data>
-> = SWRGlobalConfig extends { suspense: true }
+  Options = SWRDefaultOptions<Data>,
+  K = never
+> = Options extends { fallbackData: Data | Promise<Data> }
   ? true
-  : Options extends undefined
-    ? false
+  : SWRGlobalConfig extends { suspense: true }
+    ? EnabledKey<K>
     : Options extends { suspense: true }
-      ? true
-      : Options extends { fallbackData: Data | Promise<Data> }
-        ? true
-        : false
+      ? EnabledKey<K>
+      : false
 
 /**
  * Configuration types that are only used internally, not exposed to the user.
@@ -457,7 +449,12 @@ export type ProviderConfiguration = {
  * )
  * ```
  */
-export interface SWRHook {
+export interface SWRHook
+  extends
+    BareSWRHook<() => ActiveKeyValue>,
+    BareSWRHook<() => Arguments>,
+    BareSWRHook<ActiveKeyValue>,
+    BareSWRHook<Key> {
   /**
    * Basic usage with just a key. Requires a global fetcher to be configured,
    * or can be used for client-side state management without fetching.
@@ -474,7 +471,7 @@ export interface SWRHook {
    */
   <Data = any, Error = any, SWRKey extends Key = StrictKey>(
     key: SWRKey
-  ): SWRResponse<Data, Error>
+  ): SWRResponse<Data, Error, any, SWRKey>
 
   /**
    * Most common usage pattern with key and explicit fetcher function.
@@ -490,24 +487,7 @@ export interface SWRHook {
   <Data = any, Error = any, SWRKey extends Key = StrictKey>(
     key: SWRKey,
     fetcher: Fetcher<Data, SWRKey> | null
-  ): SWRResponse<Data, Error>
-
-  /**
-   * Key with fetcher using relaxed key constraints for dynamic or complex keys.
-   * Allows more flexible key types including functions and objects.
-   *
-   * @example
-   * ```ts
-   * const { data } = useSWR(
-   *   () => user ? ['/api/posts', user.id] : null,
-   *   ([url, userId]) => fetchUserPosts(url, userId)
-   * )
-   * ```
-   */
-  <Data = any, Error = any, SWRKey extends Key = Key>(
-    key: SWRKey,
-    fetcher: Fetcher<Data, SWRKey> | null
-  ): SWRResponse<Data, Error>
+  ): SWRResponse<Data, Error, any, SWRKey>
 
   /**
    * Key-only with advanced configuration options and strict typing.
@@ -532,7 +512,7 @@ export interface SWRHook {
       | undefined
   >(
     key: SWRKey
-  ): SWRResponse<Data, Error, SWROptions>
+  ): SWRResponse<Data, Error, SWROptions, SWRKey>
 
   /**
    * Key with fetcher and advanced configuration options with strict typing.
@@ -558,7 +538,7 @@ export interface SWRHook {
   >(
     key: SWRKey,
     fetcher: Fetcher<Data, SWRKey> | null
-  ): SWRResponse<Data, Error, SWROptions>
+  ): SWRResponse<Data, Error, SWROptions, SWRKey>
 
   /**
    * Key with configuration object but no explicit fetcher. Uses global fetcher
@@ -589,7 +569,7 @@ export interface SWRHook {
   >(
     key: SWRKey,
     config: SWRConfigurationWithOptionalFallback<SWROptions>
-  ): SWRResponse<Data, Error, SWROptions>
+  ): SWRResponse<Data, Error, SWROptions, SWRKey>
 
   /**
    * Complete signature with key, fetcher, and configuration options.
@@ -625,7 +605,31 @@ export interface SWRHook {
     key: SWRKey,
     fetcher: Fetcher<Data, SWRKey> | null,
     config: SWRConfigurationWithOptionalFallback<SWROptions>
-  ): SWRResponse<Data, Error, SWROptions>
+  ): SWRResponse<Data, Error, SWROptions, SWRKey>
+}
+
+type ActiveKeyValue = Exclude<Arguments, null | undefined | false>
+
+// When a caller supplies explicit type arguments, TS cannot infer the rest.
+// Try enabled keys before general keys, and functions before records (a
+// function can also satisfy Record<any, any>).
+interface BareSWRHook<K extends Key> {
+  /**
+   * Key with fetcher using relaxed key constraints for dynamic or complex keys.
+   * Allows more flexible key types including functions and objects.
+   *
+   * @example
+   * ```ts
+   * const { data } = useSWR(
+   *   () => user ? ['/api/posts', user.id] : null,
+   *   ([url, userId]) => fetchUserPosts(url, userId)
+   * )
+   * ```
+   */
+  <Data = any, Error = any, SWRKey extends Key = Key>(
+    key: SWRKey & K,
+    fetcher: Fetcher<Data, SWRKey> | null
+  ): SWRResponse<Data, Error, any, K>
 
   /**
    * Simple key-only usage with flexible key types. Most permissive overload
@@ -638,7 +642,7 @@ export interface SWRHook {
    * const { data: settings } = useSWR({ endpoint: '/settings', version: 'v1' })
    * ```
    */
-  <Data = any, Error = any>(key: Key): SWRResponse<Data, Error>
+  <Data = any, Error = any>(key: K): SWRResponse<Data, Error, any, K>
 
   /**
    * Key-only with configuration options using bare fetcher constraints.
@@ -658,8 +662,8 @@ export interface SWRHook {
       | SWRConfiguration<Data, Error, BareFetcher<Data>>
       | undefined = SWRConfiguration<Data, Error, BareFetcher<Data>> | undefined
   >(
-    key: Key
-  ): SWRResponse<Data, Error, SWROptions>
+    key: K
+  ): SWRResponse<Data, Error, SWROptions, K>
 
   /**
    * Key with bare fetcher function that accepts any arguments.
@@ -679,9 +683,9 @@ export interface SWRHook {
       | SWRConfiguration<Data, Error, BareFetcher<Data>>
       | undefined = SWRConfiguration<Data, Error, BareFetcher<Data>> | undefined
   >(
-    key: Key,
+    key: K,
     fetcher: BareFetcher<Data> | null
-  ): SWRResponse<Data, Error, SWROptions>
+  ): SWRResponse<Data, Error, SWROptions, K>
 
   /**
    * Key with configuration using relaxed fetcher typing constraints.
@@ -702,9 +706,9 @@ export interface SWRHook {
       | SWRConfiguration<Data, Error, BareFetcher<Data>>
       | undefined = SWRConfiguration<Data, Error, BareFetcher<Data>> | undefined
   >(
-    key: Key,
+    key: K,
     config: SWRConfigurationWithOptionalFallback<SWROptions>
-  ): SWRResponse<Data, Error, SWROptions>
+  ): SWRResponse<Data, Error, SWROptions, K>
 
   /**
    * Complete signature with key, bare fetcher, and configuration.
@@ -730,10 +734,10 @@ export interface SWRHook {
       | SWRConfiguration<Data, Error, BareFetcher<Data>>
       | undefined = SWRConfiguration<Data, Error, BareFetcher<Data>> | undefined
   >(
-    key: Key,
+    key: K,
     fetcher: BareFetcher<Data> | null,
     config: SWRConfigurationWithOptionalFallback<SWROptions>
-  ): SWRResponse<Data, Error, SWROptions>
+  ): SWRResponse<Data, Error, SWROptions, K>
 }
 
 /**
@@ -848,11 +852,11 @@ export type Key = Arguments | (() => Arguments)
 export type StrictTupleKey = ArgumentsTuple | null | undefined | false
 
 /**
- * Strict key type for internal use.
+ * Enabled tuple key default. Conditional keys can still be inferred.
  *
  * @internal
  */
-type StrictKey = StrictTupleKey | (() => StrictTupleKey)
+type StrictKey = ArgumentsTuple | (() => ArgumentsTuple)
 /**
  * Callback function type for mutator operations.
  *
@@ -1087,17 +1091,18 @@ type SWRConfigurationWithOptionalFallback<Options> =
  * @template Data - The type of data returned by the fetcher
  * @template Error - The type of error that can be thrown
  * @template Config - The configuration type used to determine blocking behavior
+ * @template K - The hook key, used to detect a possibly disabled request
  *
  * @public
  */
-export interface SWRResponse<Data = any, Error = any, Config = any> {
+export interface SWRResponse<Data = any, Error = any, Config = any, K = never> {
   /**
    * The data returned by the fetcher function.
    *
-   * - When suspense is enabled or fallbackData is provided: always defined
+   * - With fallbackData, or with Suspense and an enabled key: always defined
    * - Otherwise: `undefined` during initial load or when key is falsy
    */
-  data: BlockingData<Data, Config> extends true ? Data : Data | undefined
+  data: BlockingData<Data, Config, K> extends true ? Data : Data | undefined
 
   /**
    * The error object thrown by the fetcher function.
