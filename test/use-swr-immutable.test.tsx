@@ -146,6 +146,68 @@ describe('useSWR - immutable', () => {
     await screen.findByText('data: 0')
   })
 
+  it('should revalidate fallback data once to populate the cache', async () => {
+    const key = createKey()
+    const cache = new Map()
+    const fetcher = jest.fn(() => 'data')
+
+    function Page() {
+      const { data } = useSWRImmutable(key, fetcher)
+      return <div>data: {data}</div>
+    }
+
+    renderWithConfig(<Page />, {
+      provider: () => cache,
+      fallback: { [key]: 'fallback' }
+    })
+
+    screen.getByText('data: fallback')
+    await screen.findByText('data: data')
+
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    expect(cache.get(key)?.data).toBe('data')
+  })
+
+  it('should not revalidate fallback data when the cache already has a value', async () => {
+    const key = createKey()
+    const cache = new Map([[key, { data: 'cached' }]])
+    const fetcher = jest.fn(() => 'data')
+
+    function Page() {
+      const { data } = useSWRImmutable(key, fetcher)
+      return <div>data: {data}</div>
+    }
+
+    renderWithConfig(<Page />, {
+      provider: () => cache,
+      fallback: { [key]: 'fallback' }
+    })
+
+    screen.getByText('data: cached')
+    await act(() => sleep(50))
+
+    expect(fetcher).not.toHaveBeenCalled()
+  })
+
+  it('should respect revalidateOnMount when fallback data is present', async () => {
+    const key = createKey()
+    const fetcher = jest.fn(() => 'data')
+
+    function Page() {
+      const { data } = useSWRImmutable(key, fetcher, {
+        revalidateOnMount: false
+      })
+      return <div>data: {data}</div>
+    }
+
+    renderWithConfig(<Page />, { fallback: { [key]: 'fallback' } })
+
+    screen.getByText('data: fallback')
+    await act(() => sleep(50))
+
+    expect(fetcher).not.toHaveBeenCalled()
+  })
+
   it('should not revalidate with the immutable middleware', async () => {
     let value = 0
     const key = createKey()
