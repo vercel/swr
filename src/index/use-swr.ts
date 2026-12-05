@@ -38,6 +38,7 @@ import type {
   GlobalState,
   CacheData
 } from '../_internal'
+import { IMMUTABLE_FALLBACK_REVALIDATION } from '../_internal/constants'
 
 const use =
   React.use ||
@@ -450,6 +451,19 @@ export const useSWRHandler = <Data = any, Error = any>(
     // If `revalidateOnMount` is set, we take the value directly.
     if (isInitialMount && !isUndefined(revalidateOnMount))
       return revalidateOnMount
+    if (
+      isInitialMount &&
+      (
+        config as FullConfiguration & {
+          [IMMUTABLE_FALLBACK_REVALIDATION]?: boolean
+        }
+      )[IMMUTABLE_FALLBACK_REVALIDATION] &&
+      !isUndefined(fallback) &&
+      isUndefined(cachedData) &&
+      isUndefined(preloadedData)
+    ) {
+      return true
+    }
     // cacheData satisfies the initial Suspense render without a duplicate
     // request. Cached data on a later mount follows revalidateIfStale.
     if (suspense && hasCacheData && hasKeyButNoData) return false
