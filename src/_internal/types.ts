@@ -309,6 +309,18 @@ export interface PublicConfiguration<
    */
   strictServerPrefetchWarning?: boolean
   /**
+   * in Suspense mode, suspend on the server instead of throwing when there is
+   * no fallback or preloaded data for the key. Only enable this when your
+   * server renderer waits for suspended components (e.g. streaming SSR or
+   * `react-ssr-prepass`), and make sure the fetched data reaches the client,
+   * otherwise the client fetches it again and hydration can mismatch. Data
+   * fetched on the server stays in the cache, so give each request its own
+   * cache with `provider`.
+   * @defaultValue false
+   * @see {@link https://github.com/vercel/swr/issues/1832}
+   */
+  allowSuspenseOnServer?: boolean
+  /**
    * the fetcher function
    */
   fetcher?: Fn

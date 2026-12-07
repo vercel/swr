@@ -195,7 +195,8 @@ export const useSWRHandler = <Data = any, Error = any>(
     refreshWhenHidden,
     refreshWhenOffline,
     keepPreviousData,
-    strictServerPrefetchWarning
+    strictServerPrefetchWarning,
+    allowSuspenseOnServer
   } = config
 
   const globalState = SWRGlobalState.get(cache) as GlobalState
@@ -272,7 +273,13 @@ export const useSWRHandler = <Data = any, Error = any>(
   const isInitialMount = !initialMountedRef.current
   const getSnapshot = useMemo(() => {
     const cachedData = getCache()
-    const initialData = getInitialCache()
+    // When suspending on the server is allowed, the data fetched by an earlier
+    // suspended render must be visible to the next server render. There is no
+    // hydration on the server, so use the current cache as the server snapshot.
+    const initialData =
+      IS_SERVER && suspense && allowSuspenseOnServer
+        ? cachedData
+        : getInitialCache()
     const getSelectedCache = (state: ReturnType<typeof getCache>) => {
       // We only select the needed fields from the state.
       const snapshot = mergeObjects(state)
@@ -944,9 +951,12 @@ export const useSWRHandler = <Data = any, Error = any>(
     // SWR should throw when trying to use Suspense on the server with React 18,
     // without providing any fallback data. This causes hydration errors. See:
     // https://github.com/vercel/swr/issues/1832
+    // Server renderers that wait for suspended components (e.g.
+    // `react-ssr-prepass`) can opt out with `allowSuspenseOnServer`.
     if (
       !IS_REACT_LEGACY &&
       IS_SERVER &&
+      !allowSuspenseOnServer &&
       hasKeyButNoData &&
       isUndefined(preloadedData)
     ) {
