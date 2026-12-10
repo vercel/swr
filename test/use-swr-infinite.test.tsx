@@ -409,6 +409,48 @@ describe('useSWRInfinite', () => {
     await screen.findByText('key:B data:page 0, page 1,')
   })
 
+  it('should persist the current shared page size on a key change', async () => {
+    const key = createKey()
+
+    function Controls() {
+      const { setSize } = useSWRInfinite(index => [key, 'first', index])
+      return <button onClick={() => setSize(2)}>Load next</button>
+    }
+
+    function List() {
+      const [list, setList] = useState('first')
+      const { data, size } = useSWRInfinite(
+        index => [key, list, index],
+        ([_, group, index]) => createResponse(`${group} ${index}`),
+        { persistSize: true }
+      )
+
+      return (
+        <>
+          <div>size: {size}</div>
+          <div>pages: {data?.join(', ')}</div>
+          <button onClick={() => setList('second')}>Change list</button>
+        </>
+      )
+    }
+
+    renderWithConfig(
+      <>
+        <List />
+        <Controls />
+      </>
+    )
+
+    await screen.findByText('pages: first 0')
+    fireEvent.click(screen.getByText('Load next'))
+    await screen.findByText('pages: first 0, first 1')
+    screen.getByText('size: 2')
+
+    fireEvent.click(screen.getByText('Change list'))
+    await screen.findByText('pages: second 0, second 1')
+    screen.getByText('size: 2')
+  })
+
   it('should persist page size when key changes', async () => {
     let toggle
 
