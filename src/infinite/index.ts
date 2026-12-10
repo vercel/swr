@@ -103,8 +103,8 @@ export const infinite = (<Data, Error>(useSWRNext: SWRHook) =>
       // `cache` isn't allowed to change during the lifecycle
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [infiniteKey, initialSize])
-    // keep the last page size to restore it with the persistSize option
-    const lastPageSizeRef = useRef<number>(resolvePageSize())
+    // Read the previous key's shared size, including updates from other hooks.
+    const resolveLastPageSizeRef = useRef(resolvePageSize)
 
     // When the page key changes, we reset the page size if it's not persisted
     useIsomorphicLayoutEffect(() => {
@@ -116,7 +116,10 @@ export const infinite = (<Data, Error>(useSWRNext: SWRHook) =>
       if (infiniteKey) {
         // If the key has been changed, we keep the current page size if persistSize is enabled
         // Otherwise, we reset the page size to cached pageSize
-        set({ _l: persistSize ? lastPageSizeRef.current : resolvePageSize() })
+        set({
+          _l: persistSize ? resolveLastPageSizeRef.current() : resolvePageSize()
+        })
+        resolveLastPageSizeRef.current = resolvePageSize
       }
 
       // `initialSize` isn't allowed to change during the lifecycle
@@ -297,7 +300,6 @@ export const infinite = (<Data, Error>(useSWRNext: SWRHook) =>
         if (typeof size != 'number') return EMPTY_PROMISE
 
         changeSize({ _l: size })
-        lastPageSizeRef.current = size
 
         // Calculate the page data after the size change.
         const data: Data[] = []
