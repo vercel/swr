@@ -21,6 +21,9 @@ export const preload = <
 ): CacheData<Data> => {
   const [key, fnArg] = serialize(key_)
 
+  // A falsy key means the data is not needed (or not ready), like in `useSWR`.
+  if (!key) return {}
+
   return {
     [key]: fetcher(fnArg) as FetcherResponse<Data>
   }
