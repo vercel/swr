@@ -72,6 +72,11 @@ export interface SWRInfiniteResponse<Data = any, Error = any> extends Omit<
   mutate: SWRInfiniteKeyedMutator<Data[]>
 }
 
+// Preserve the fallback overloads' support for explicitly narrowed callbacks.
+type FallbackKeyLoader<Data> = {
+  getKey(...args: Parameters<SWRInfiniteKeyLoader<Data>>): Arguments
+}['getKey']
+
 export interface SWRInfiniteHook {
   <
     Data = any,
@@ -130,18 +135,18 @@ export interface SWRInfiniteHook {
       | undefined
   ): SWRInfiniteResponse<Data, Error>
   <Data = any, Error = any>(
-    getKey: SWRInfiniteKeyLoader
+    getKey: FallbackKeyLoader<Data>
   ): SWRInfiniteResponse<Data, Error>
   <Data = any, Error = any>(
-    getKey: SWRInfiniteKeyLoader,
+    getKey: FallbackKeyLoader<Data>,
     fetcher: BareFetcher<Data> | null
   ): SWRInfiniteResponse<Data, Error>
   <Data = any, Error = any>(
-    getKey: SWRInfiniteKeyLoader,
+    getKey: FallbackKeyLoader<Data>,
     config: SWRInfiniteConfiguration<Data, Error, BareFetcher<Data>> | undefined
   ): SWRInfiniteResponse<Data, Error>
   <Data = any, Error = any>(
-    getKey: SWRInfiniteKeyLoader,
+    getKey: FallbackKeyLoader<Data>,
     fetcher: BareFetcher<Data> | null,
     config: SWRInfiniteConfiguration<Data, Error, BareFetcher<Data>> | undefined
   ): SWRInfiniteResponse<Data, Error>
