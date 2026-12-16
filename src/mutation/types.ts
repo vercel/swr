@@ -195,6 +195,10 @@ export interface SWRMutationResponse<
 }
 
 export interface SWRMutationHook {
+  /** Use the fetcher from the surrounding SWRConfig when triggering this mutation. */
+  <Data = any, Error = any, SWRMutationKey extends Key = Key, ExtraArg = never>(
+    key: SWRMutationKey
+  ): SWRMutationResponse<Data, Error, SWRMutationKey, ExtraArg>
   <
     Data = any,
     Error = any,
