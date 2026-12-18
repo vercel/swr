@@ -1536,6 +1536,54 @@ describe('useSWR - local mutation', () => {
     expect(rollbackErrorMessage).toEqual('baz-2')
   })
 
+  it('should keep the committed data for a pending optimistic mutation when an earlier one finishes revalidating', async () => {
+    const key = createKey()
+    let mutate
+    function Page() {
+      const { data, mutate: boundMutate } = useSWR(
+        key,
+        () => createResponse('server', { delay: 30 }),
+        { dedupingInterval: 0 }
+      )
+      mutate = boundMutate
+      return <div>data: {String(data)}</div>
+    }
+
+    renderWithConfig(<Page />)
+    await screen.findByText('data: server')
+
+    // The first mutation fails, rolls back, and revalidates.
+    const first = mutate(createResponse(new Error('first'), { delay: 10 }), {
+      optimisticData: 'first-optimistic'
+    }).catch(() => {})
+    await act(() => sleep(20))
+
+    // The second mutation starts while that revalidation is in flight.
+    const second = mutate(createResponse(new Error('second'), { delay: 200 }), {
+      optimisticData: 'second-optimistic',
+      revalidate: false
+    }).catch(() => {})
+    await screen.findByText('data: second-optimistic')
+
+    // Let the first mutation's revalidation end.
+    await act(() => sleep(50))
+
+    // A third mutation still sees `server` as the committed data, and its
+    // rollback restores it.
+    let committedData
+    const third = mutate(createResponse(new Error('third'), { delay: 10 }), {
+      optimisticData: current => {
+        committedData = current
+        return 'third-optimistic'
+      },
+      revalidate: false
+    }).catch(() => {})
+    await act(() => Promise.all([first, second, third]))
+
+    expect(committedData).toEqual('server')
+    screen.getByText('data: server')
+  })
+
   it('should support transforming the result with `populateCache` before writing back', async () => {
     const key = createKey()
     function Page() {

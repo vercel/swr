@@ -205,8 +205,11 @@ export async function internalMutate<Data>(
     // Update existing SWR Hooks' internal states:
     Promise.resolve(startRevalidate()).then(() => {
       // The mutation and revalidation are ended, we can clear it since the data is
-      // not an optimistic value anymore.
-      set({ _c: UNDEFINED })
+      // not an optimistic value anymore. A mutation that started since then owns
+      // `_c`, so leave it for that mutation.
+      if (beforeMutationTs === MUTATION[key][0]) {
+        set({ _c: UNDEFINED })
+      }
     })
 
     // Throw error or return data
