@@ -36,7 +36,8 @@ import type {
   RevalidateEvent,
   StateDependencies,
   GlobalState,
-  CacheData
+  CacheData,
+  Cache
 } from '../_internal'
 
 const use =
@@ -78,6 +79,11 @@ const use =
 const WITH_DEDUPE = { dedupe: true }
 
 type ConsumedCacheData = WeakMap<CacheData, Set<string>>
+
+// `cacheData` is consumed once per cache, not once per hook instance. Otherwise
+// a hook that mounts after the entry was cleared (`mutate(key, undefined)`,
+// `unload()`) writes the server value back instead of fetching.
+const consumedCacheDataByCache = new WeakMap<Cache, ConsumedCacheData>()
 
 const isCacheDataConsumed = (
   consumedCacheData: ConsumedCacheData,
@@ -243,10 +249,24 @@ export const useSWRHandler = <Data = any, Error = any>(
   const serverCacheData = config.cacheData
   const configCacheData = !key ? UNDEFINED : serverCacheData?.[key]
   const req = key ? PRELOAD[key] : UNDEFINED
+  let consumedCacheData = consumedCacheDataByCache.get(cache)
+  if (!consumedCacheData) {
+    consumedCacheData = new WeakMap()
+    consumedCacheDataByCache.set(cache, consumedCacheData)
+  }
   // `cacheData` is request-scoped data provided by a Server Component through
   // `SWRConfig`'s context. It's only used when there's no in-flight client
-  // `preload()` response (`req`) for the same key.
-  const hasCacheData = isUndefined(req) && !isUndefined(configCacheData)
+  // `preload()` response (`req`) for the same key. Once it has been consumed
+  // into this cache, it's not used to refill the entry after it's cleared.
+  // (A hook that hydrates later still reads the pre-hydration snapshot, so
+  // it needs `cacheData` while the cache holds the consumed value.)
+  const hasCacheData =
+    isUndefined(req) &&
+    !isUndefined(configCacheData) &&
+    !(
+      isCacheDataConsumed(consumedCacheData, serverCacheData, key) &&
+      isUndefined(getCache().data)
+    )
   const preloadedData = hasCacheData ? configCacheData : req
 
   const isEqual = (prev: State<Data, any>, current: State<Data, any>) => {
@@ -377,12 +397,6 @@ export const useSWRHandler = <Data = any, Error = any>(
 
   // Use a ref to store previously returned data. Use the initial data as its initial value.
   const laggyDataRef = useRef(data)
-  const consumedCacheDataRef = useRef<ConsumedCacheData | undefined>(UNDEFINED)
-  let consumedCacheData = consumedCacheDataRef.current
-  if (!consumedCacheData) {
-    consumedCacheData = new WeakMap()
-    consumedCacheDataRef.current = consumedCacheData
-  }
   const preloadCacheRef = useRef<{
     data: Data | undefined
     _k: Key
@@ -792,13 +806,14 @@ export const useSWRHandler = <Data = any, Error = any>(
 
     markCacheDataConsumed(consumedCacheData, serverCacheData, key)
     const mutation = MUTATION[key]
+    const unloadGeneration = globalState[8]
+    // Consumption is tracked per cache, so commit even if this hook unmounted
+    // or changed key meanwhile. A newer mutation or `unload()` still wins.
     commitCacheData({
       value: preloadedData,
       getCacheData: () => getCache().data,
       canCommit: () =>
-        !unmountedRef.current &&
-        key === keyRef.current &&
-        MUTATION[key] === mutation,
+        MUTATION[key] === mutation && globalState[8] === unloadGeneration,
       setCache: state => setCache({ ...state, _k: fnArg })
     })
   })

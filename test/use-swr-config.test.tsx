@@ -7,6 +7,8 @@ import {
   createKey,
   createResponse,
   itShouldSkipForReactCanary,
+  hydrateWithConfig,
+  mockConsoleForHydrationErrors,
   renderWithGlobalCache,
   sleep
 } from './utils'
@@ -437,6 +439,242 @@ describe('useSWR - configs', () => {
     await screen.findByText('data:undefined')
     await act(() => sleep(50))
     screen.getByText('data:undefined')
+  })
+
+  it('should not reseed cacheData into a hook that mounts after the cache is cleared', async () => {
+    const key = createKey()
+    const cacheData = { [key]: 'server data' }
+    const clientFetcher = jest.fn(() => createResponse('client data'))
+
+    function Data() {
+      const { data } = useSWR(key, clientFetcher)
+      return <div>data:{String(data)}</div>
+    }
+    function Page() {
+      const [show, setShow] = useState(true)
+      const { unload } = useSWRConfig()
+      return (
+        <>
+          {show ? <Data /> : null}
+          <button
+            onClick={() => {
+              unload({ revalidate: false })
+              setShow(false)
+            }}
+          >
+            logout
+          </button>
+          <button onClick={() => setShow(true)}>show</button>
+        </>
+      )
+    }
+
+    renderWithGlobalCache(
+      <SWRConfig value={{ cacheData }}>
+        <Page />
+      </SWRConfig>
+    )
+
+    await screen.findByText('data:server data')
+    expect(clientFetcher).toHaveBeenCalledTimes(0)
+    fireEvent.click(screen.getByText('logout'))
+    fireEvent.click(screen.getByText('show'))
+
+    await screen.findByText('data:client data')
+    expect(clientFetcher).toHaveBeenCalledTimes(1)
+  })
+
+  it('should not reseed cacheData into a hook without a fetcher that mounts after the entry is cleared', async () => {
+    const key = createKey()
+    const cacheData = { [key]: 'server data' }
+
+    function Data() {
+      const { data } = useSWR<string>(key, null)
+      return <div>data:{String(data)}</div>
+    }
+    function Page() {
+      const [show, setShow] = useState(true)
+      const { mutate } = useSWRConfig()
+      return (
+        <>
+          {show ? <Data /> : null}
+          <button
+            onClick={() => {
+              mutate(key, undefined, { revalidate: false })
+              setShow(false)
+            }}
+          >
+            clear
+          </button>
+          <button onClick={() => setShow(true)}>show</button>
+        </>
+      )
+    }
+
+    renderWithGlobalCache(
+      <SWRConfig value={{ cacheData }}>
+        <Page />
+      </SWRConfig>
+    )
+
+    await screen.findByText('data:server data')
+    fireEvent.click(screen.getByText('clear'))
+    fireEvent.click(screen.getByText('show'))
+
+    await screen.findByText('data:undefined')
+    await act(() => sleep(50))
+    screen.getByText('data:undefined')
+  })
+
+  it('should not reseed cacheData into a suspense hook that mounts after the cache is cleared', async () => {
+    const key = createKey()
+    const cacheData = { [key]: 'server data' }
+    const clientFetcher = jest.fn(() => createResponse('client data'))
+
+    function Data() {
+      const { data } = useSWR(key, clientFetcher, { suspense: true })
+      return <div>data:{data}</div>
+    }
+    function Page() {
+      const [show, setShow] = useState(true)
+      const { unload } = useSWRConfig()
+      return (
+        <>
+          <Suspense fallback={<div>loading</div>}>
+            {show ? <Data /> : null}
+          </Suspense>
+          <button
+            onClick={() => {
+              unload({ revalidate: false })
+              setShow(false)
+            }}
+          >
+            logout
+          </button>
+          <button onClick={() => setShow(true)}>show</button>
+        </>
+      )
+    }
+
+    renderWithGlobalCache(
+      <SWRConfig value={{ cacheData }}>
+        <Page />
+      </SWRConfig>
+    )
+
+    await screen.findByText('data:server data')
+    expect(clientFetcher).toHaveBeenCalledTimes(0)
+    fireEvent.click(screen.getByText('logout'))
+    fireEvent.click(screen.getByText('show'))
+
+    await screen.findByText('data:client data')
+    expect(clientFetcher).toHaveBeenCalledTimes(1)
+  })
+
+  it('should provide promised cacheData to a hook without a fetcher that remounts before it resolves', async () => {
+    const key = createKey()
+    const cacheData = { [key]: createResponse('server data', { delay: 30 }) }
+
+    function Data() {
+      const { data } = useSWR<string>(key, null)
+      return <div>data:{String(data)}</div>
+    }
+    function Page() {
+      const [show, setShow] = useState(true)
+      return (
+        <>
+          {show ? <Data /> : null}
+          <button onClick={() => setShow(!show)}>toggle</button>
+        </>
+      )
+    }
+
+    renderWithGlobalCache(
+      <SWRConfig value={{ cacheData }}>
+        <Page />
+      </SWRConfig>
+    )
+
+    // Unmount before the promised value resolves, then mount again.
+    fireEvent.click(screen.getByText('toggle'))
+    await act(() => sleep(50))
+    fireEvent.click(screen.getByText('toggle'))
+
+    await screen.findByText('data:server data')
+  })
+
+  it('should not commit promised cacheData after unload', async () => {
+    const key = createKey()
+    const cacheData = { [key]: createResponse('server data', { delay: 30 }) }
+
+    function Data() {
+      const { data } = useSWR<string>(key, null)
+      return <div>data:{String(data)}</div>
+    }
+    function Page() {
+      const { unload } = useSWRConfig()
+      return (
+        <>
+          <Data />
+          <button onClick={() => unload({ revalidate: false })}>logout</button>
+        </>
+      )
+    }
+
+    renderWithGlobalCache(
+      <SWRConfig value={{ cacheData }}>
+        <Page />
+      </SWRConfig>
+    )
+
+    fireEvent.click(screen.getByText('logout'))
+    await act(() => sleep(50))
+    screen.getByText('data:undefined')
+  })
+
+  it('should use cacheData when hydrating a suspense boundary after the key was consumed', async () => {
+    const ensureAndUnmock = mockConsoleForHydrationErrors()
+    const key = createKey()
+    const cacheData = { [key]: 'server data' }
+    const clientFetcher = jest.fn(() => createResponse('client data'))
+
+    function Data({ id }: { id: string }) {
+      const { data } = useSWR(key, clientFetcher, { suspense: true })
+      return <div>{`${id}:${data}`}</div>
+    }
+
+    // Keeps the second boundary dehydrated until the first one has committed
+    // and written cacheData into the cache.
+    let ready = false
+    const gate = sleep(30).then(() => {
+      ready = true
+    })
+    function Gate() {
+      if (!ready) throw gate
+      return null
+    }
+
+    const container = document.createElement('div')
+    container.innerHTML =
+      '<!--$--><div>a:server data</div><!--/$--><!--$--><div>b:server data</div><!--/$-->'
+    await hydrateWithConfig(
+      <>
+        <Suspense fallback={null}>
+          <Data id="a" />
+        </Suspense>
+        <Suspense fallback={null}>
+          <Gate />
+          <Data id="b" />
+        </Suspense>
+      </>,
+      container,
+      { cacheData }
+    )
+
+    await act(() => sleep(100))
+    expect(container.textContent).toBe('a:server datab:server data')
+    expect(clientFetcher).toHaveBeenCalledTimes(0)
+    ensureAndUnmock()
   })
 
   it('should not reuse cacheData after adding a fetcher', async () => {
