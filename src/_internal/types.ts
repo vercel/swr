@@ -188,7 +188,7 @@ export type Unloader = (options?: UnloadOptions) => void
  * @template Fn - The fetcher function type
  *
  * @public
- * @see {@link https://swr.vercel.app/docs/options | SWR Options Documentation}
+ * @see {@link https://swr.vercel.app/docs/api#options | SWR Options Documentation}
  */
 export interface PublicConfiguration<
   Data = any,
