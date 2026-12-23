@@ -492,6 +492,7 @@ export const useSWRHandler = <Data = any, Error = any>(
       let requestStarted = false
       let tagsRegistered = false
       const unloadGeneration = globalState[8]
+      const requestTags = getConfig().tags
       const opts = revalidateOpts || {}
       const registerSettledTags = () => {
         if (
@@ -503,7 +504,11 @@ export const useSWRHandler = <Data = any, Error = any>(
         }
         tagsRegistered = true
         try {
-          const tags = getConfig().tags
+          // The hook may have switched to another key or been disabled.
+          const tags =
+            key === keyRef.current && !unmountedRef.current
+              ? getConfig().tags
+              : requestTags
           registerTags(key, isFunction(tags) ? tags() : tags || [])
         } catch {
           // A tag resolver should not change the result of the request.
