@@ -218,8 +218,9 @@ export const useSWRHandler = <Data = any, Error = any>(
   // Refs to keep the key and config.
   const keyRef = useRef(key)
   const fetcherRef = useRef(fetcher)
-  const configRef = useRef(config)
-  const getConfig = () => configRef.current
+  const keyedConfig = { key, config }
+  const configRef = useRef(keyedConfig)
+  const getConfig = () => configRef.current.config
   const isActive = () => getConfig().isVisible() && getConfig().isOnline()
 
   const [getCache, setCache, subscribeCache, getInitialCache] =
@@ -492,6 +493,7 @@ export const useSWRHandler = <Data = any, Error = any>(
       let requestStarted = false
       let tagsRegistered = false
       const unloadGeneration = globalState[8]
+      const requestTags = getConfig().tags
       const opts = revalidateOpts || {}
       const registerSettledTags = () => {
         if (
@@ -503,7 +505,9 @@ export const useSWRHandler = <Data = any, Error = any>(
         }
         tagsRegistered = true
         try {
-          const tags = getConfig().tags
+          // Unmounting preserves the last config, but a disabled or different key replaces it.
+          const tags =
+            key === configRef.current.key ? getConfig().tags : requestTags
           registerTags(key, isFunction(tags) ? tags() : tags || [])
         } catch {
           // A tag resolver should not change the result of the request.
@@ -771,7 +775,7 @@ export const useSWRHandler = <Data = any, Error = any>(
   // The logic for updating refs.
   useIsomorphicLayoutEffect(() => {
     fetcherRef.current = fetcher
-    configRef.current = config
+    configRef.current = keyedConfig
     // Handle laggy data updates. If there's cached data of the current key,
     // it'll be the correct reference.
     if (!isUndefined(cachedData)) {
@@ -956,7 +960,7 @@ export const useSWRHandler = <Data = any, Error = any>(
     // Always update fetcher and config refs even with the Suspense mode.
     if (hasKeyButNoData) {
       fetcherRef.current = fetcher
-      configRef.current = config
+      configRef.current = keyedConfig
       unmountedRef.current = false
     }
 
