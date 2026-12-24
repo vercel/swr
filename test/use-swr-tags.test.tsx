@@ -158,6 +158,42 @@ describe('useSWR - tags', () => {
     }
   )
 
+  it('keeps the latest tags for the same key after unmount', async () => {
+    const key = createKey()
+    let revalidateTag!: TagRevalidator
+    let resolve!: (data: string) => void
+    const pending = new Promise<string>(_resolve => {
+      resolve = _resolve
+    })
+    const fetcher = jest
+      .fn()
+      .mockReturnValueOnce(pending)
+      .mockReturnValue('fresh')
+
+    function Page({ tag }: { tag: string }) {
+      revalidateTag = useSWRConfig().revalidateTag
+      const { data } = useSWR(key, fetcher, {
+        tags: [tag],
+        revalidateIfStale: false
+      })
+      return <div>data:{data}</div>
+    }
+
+    const { rerender } = renderWithConfig(<Page tag="first" />)
+    rerender(<Page tag="second" />)
+    rerender(<></>)
+    await act(async () => resolve('original'))
+
+    rerender(<Page tag="second" />)
+    screen.getByText('data:original')
+    await act(() => revalidateTag('first'))
+    expect(fetcher).toHaveBeenCalledTimes(1)
+
+    await act(() => revalidateTag('second'))
+    screen.getByText('data:fresh')
+    expect(fetcher).toHaveBeenCalledTimes(2)
+  })
+
   it("replaces a key's tag associations after a later fetch", async () => {
     const key = createKey()
     let revalidateTag!: TagRevalidator
