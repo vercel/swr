@@ -99,4 +99,4 @@ Thanks to Ryan Chen for providing the awesome `swr` npm package name!
 
 ## License
 
-The MIT License.
+The MIT License. 
