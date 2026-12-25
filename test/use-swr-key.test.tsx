@@ -224,4 +224,28 @@ describe('useSWR - key', () => {
     // Only 1 request since the keys are the same.
     expect(fetcher).toHaveBeenCalledTimes(1)
   })
+
+  it('should not fetch the previous key with the next fetcher', async () => {
+    const firstKey = createKey()
+    const secondKey = createKey()
+    const cache = new Map()
+
+    function Page({ id, name }: { id: string; name: string }) {
+      const { data } = useSWR(id, async () => `data from ${name}`, {
+        fallbackData: 'fallback'
+      })
+      return <div>{data}</div>
+    }
+
+    const { rerender } = renderWithConfig(<Page id={firstKey} name="A" />, {
+      provider: () => cache
+    })
+    // Switch the key before the delayed revalidation of the first key runs.
+    rerender(<Page id={secondKey} name="B" />)
+    await screen.findByText('data from B')
+    await act(() => sleep(50))
+
+    // The first key must not be filled with the second key's data.
+    expect(cache.get(firstKey)?.data).not.toBe('data from B')
+  })
 })
