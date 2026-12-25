@@ -875,8 +875,12 @@ export const useSWRHandler = <Data = any, Error = any>(
           softRevalidate()
         } else {
           // Delay the revalidate if we have data to return so we won't block
-          // rendering.
-          rAF(softRevalidate)
+          // rendering. The key can change before the frame runs, so re-check
+          // it: the delayed call would otherwise fetch the previous key with
+          // the next render's fetcher and cache the result under the old key.
+          rAF(() => {
+            if (key === keyRef.current) softRevalidate()
+          })
         }
       }
     }
