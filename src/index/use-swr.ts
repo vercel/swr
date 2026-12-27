@@ -892,6 +892,8 @@ export const useSWRHandler = <Data = any, Error = any>(
   // Polling
   useIsomorphicLayoutEffect(() => {
     let timer: any
+    // No timer is scheduled because the interval was 0.
+    let idle = false
 
     function next() {
       // Use the passed interval
@@ -905,6 +907,8 @@ export const useSWRHandler = <Data = any, Error = any>(
       // - or `timer` is not 0, which means the effect wasn't canceled
       if (interval && timer !== -1) {
         timer = setTimeout(execute, interval)
+      } else {
+        idle = true
       }
     }
 
@@ -925,7 +929,19 @@ export const useSWRHandler = <Data = any, Error = any>(
 
     next()
 
+    // The interval function depends on the data, so ask it again when the cache
+    // changes. A stable function reference won't re-run this effect.
+    const unsubscribe = isFunction(refreshInterval)
+      ? subscribeCache(key, () => {
+          if (idle) {
+            idle = false
+            next()
+          }
+        })
+      : noop
+
     return () => {
+      unsubscribe()
       if (timer) {
         clearTimeout(timer)
         timer = -1
