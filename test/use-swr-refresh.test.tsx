@@ -736,4 +736,54 @@ describe('useSWR - refresh', () => {
     await act(() => advanceTimers(9999)) // no update
     screen.getByText('count: 1')
   })
+
+  it('should start polling once a stable refreshInterval function returns non-zero', async () => {
+    let count = 0
+    const refreshInterval = (latest?: number) => (latest ? 100 : 0)
+
+    const key = createKey()
+    function Page() {
+      const { data } = useSWR(key, () => ++count, {
+        refreshInterval,
+        dedupingInterval: 0
+      })
+      return <div>count: {data}</div>
+    }
+
+    renderWithConfig(<Page />)
+    await screen.findByText('count: 1')
+
+    await act(() => advanceTimers(100))
+    screen.getByText('count: 2')
+  })
+
+  it('should resume polling when a mutation makes refreshInterval non-zero again', async () => {
+    let status = 'pending'
+    const fetcher = jest.fn(() => status)
+    const refreshInterval = (latest?: string) => (latest === 'done' ? 0 : 100)
+
+    const key = createKey()
+    function Page() {
+      const { data, mutate } = useSWR(key, fetcher, {
+        refreshInterval,
+        dedupingInterval: 0
+      })
+      return (
+        <button onClick={() => mutate('pending', false)}>status: {data}</button>
+      )
+    }
+
+    renderWithConfig(<Page />)
+    await screen.findByText('status: pending')
+
+    status = 'done'
+    await act(() => advanceTimers(100))
+    screen.getByText('status: done')
+    await act(() => advanceTimers(500))
+    expect(fetcher).toHaveBeenCalledTimes(2)
+
+    fireEvent.click(screen.getByText('status: done'))
+    await act(() => advanceTimers(100))
+    expect(fetcher).toHaveBeenCalledTimes(3)
+  })
 })
