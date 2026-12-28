@@ -369,4 +369,54 @@ describe('useSWRSubscription', () => {
     expect(subscribeCount).toBe(2)
     expect(disposeCount).toBe(1)
   })
+
+  it('should emit to the original key after the first subscriber changes key', async () => {
+    const keyA = createKey() + '-a'
+    const keyB = createKey() + '-b'
+    const emitters: Record<string, (data: string) => void> = {}
+
+    function subscribe(key, { next }) {
+      emitters[key] = (data: string) => next(undefined, data)
+      next(undefined, key + ':initial')
+      return () => {}
+    }
+
+    function First() {
+      const [key, setKey] = useState(keyA)
+      const { data } = useSWRSubscription(key, subscribe)
+      return (
+        <>
+          <div>first:{data}</div>
+          <button onClick={() => setKey(keyB)}>switch</button>
+        </>
+      )
+    }
+
+    function Second() {
+      const { data } = useSWRSubscription(keyA, subscribe)
+      return <div>second:{data}</div>
+    }
+
+    renderWithConfig(
+      <>
+        <First />
+        <Second />
+      </>
+    )
+
+    await screen.findByText(`second:${keyA}:initial`)
+
+    // The first subscriber moves to another key; the shared subscription
+    // for `keyA` stays alive because the second subscriber remains.
+    fireEvent.click(screen.getByText('switch'))
+    await screen.findByText(`first:${keyB}:initial`)
+
+    await act(async () => {
+      emitters[keyA](keyA + ':update')
+    })
+
+    // The update belongs to `keyA`, so only the second subscriber sees it.
+    screen.getByText(`second:${keyA}:update`)
+    screen.getByText(`first:${keyB}:initial`)
+  })
 })
