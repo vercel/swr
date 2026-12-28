@@ -16,7 +16,8 @@ import {
   withMiddleware,
   serialize,
   useIsomorphicLayoutEffect,
-  createCacheHelper
+  createCacheHelper,
+  internalMutate
 } from '../_internal'
 
 // [subscription count, disposer]
@@ -64,7 +65,11 @@ export const subscription = (<Data = any, Error = any>(useSWRNext: SWRHook) =>
           set({ error })
         } else {
           set({ error: undefined })
-          swr.mutate(data, false)
+          // Write to this subscription's key directly instead of the bound
+          // `swr.mutate`: the subscription is deduplicated, so `next` may
+          // outlive the hook that created it, and that hook's bound mutate
+          // follows its current key if it changes.
+          internalMutate(cache, subscriptionKey, data, false)
         }
       }
 
