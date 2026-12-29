@@ -1,5 +1,6 @@
 import { Suspense, useEffect, useState, act } from 'react'
 import { fireEvent, screen } from '@testing-library/react'
+import { dequal } from 'dequal'
 import useSWR, { mutate as globalMutate, useSWRConfig, SWRConfig } from 'swr'
 import useSWRInfinite, { unstable_serialize } from 'swr/infinite'
 import {
@@ -1890,5 +1891,126 @@ describe('useSWRInfinite', () => {
     fireEvent.click(screen.getByText('data:apple,banana,pineapple'))
 
     await screen.findByText('data:[apple],banana,[pineapple]')
+  })
+
+  // https://github.com/vercel/swr/issues/4170
+  it('should use global fetcher with 2-arg config overload and undefined callbacks/fallbackData', async () => {
+    const key = createKey()
+    const fetcher = jest.fn(() =>
+      createResponse({ totalCount: 0, data: [] as unknown[] })
+    )
+    const logged: Array<{ data: unknown; error: unknown }> = []
+
+    function Page() {
+      const { data, error } = useSWRInfinite<{
+        totalCount: number
+        data: unknown[]
+      }>(index => `${key}-${index}`, {
+        refreshInterval: 0,
+        onSuccess: undefined,
+        compare: dequal,
+        fallbackData: undefined
+      })
+      logged.push({ data, error })
+      return (
+        <div>
+          <div>data:{JSON.stringify(data)}</div>
+          <div>error:{error ? String(error) : 'none'}</div>
+        </div>
+      )
+    }
+
+    renderWithConfig(<Page />, { fetcher })
+    expect(logged[0]).toEqual({ data: undefined, error: undefined })
+
+    await screen.findByText('data:[{"totalCount":0,"data":[]}]')
+    screen.getByText('error:none')
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    expect(fetcher).toHaveBeenCalledWith(`${key}-0`)
+    expect(logged[logged.length - 1]).toEqual({
+      data: [{ totalCount: 0, data: [] }],
+      error: undefined
+    })
+  })
+
+  it('should keep data undefined when no fetcher or null fetcher is provided', async () => {
+    const key = createKey()
+    let boundMutate: any
+    const logged: Array<{
+      data: unknown
+      isLoading: boolean
+      isValidating: boolean
+    }> = []
+
+    function ConfigOnlyPage() {
+      const res = useSWRInfinite(index => `${key}-config-${index}`, {
+        refreshInterval: 0,
+        compare: dequal,
+        fallbackData: undefined
+      })
+      boundMutate = res.mutate
+      logged.push({
+        data: res.data,
+        isLoading: res.isLoading,
+        isValidating: res.isValidating
+      })
+      return <div>data:{String(res.data)}</div>
+    }
+
+    function NullFetcherPage() {
+      const res = useSWRInfinite(index => `${key}-null-${index}`, null)
+      logged.push({
+        data: res.data,
+        isLoading: res.isLoading,
+        isValidating: res.isValidating
+      })
+      return <div>data:{String(res.data)}</div>
+    }
+
+    const { rerender } = renderWithConfig(<ConfigOnlyPage />)
+    await act(() => sleep(30))
+    expect(logged[logged.length - 1]).toEqual({
+      data: undefined,
+      isLoading: false,
+      isValidating: false
+    })
+
+    // Revalidating without a fetcher should not populate `[undefined]`.
+    await act(() => boundMutate())
+    expect(logged[logged.length - 1].data).toBeUndefined()
+
+    // Explicit local mutation still updates data cleanly.
+    await act(() => boundMutate(['local'], false))
+    await screen.findByText('data:local')
+
+    // Explicit null fetcher behaves the same way.
+    rerender(<NullFetcherPage />)
+    await act(() => sleep(30))
+    expect(logged[logged.length - 1]).toEqual({
+      data: undefined,
+      isLoading: false,
+      isValidating: false
+    })
+  })
+
+  it('should not fetch when getKey returns null or empty array with 2-arg config', async () => {
+    const fetcher = jest.fn(() => createResponse('data'))
+
+    function Page({ keyValue }: { keyValue: null | [] }) {
+      const { data } = useSWRInfinite(() => keyValue, {
+        compare: dequal,
+        fallbackData: undefined
+      })
+      return <div>data:{String(data)}</div>
+    }
+
+    const { rerender } = renderWithConfig(<Page keyValue={null} />, { fetcher })
+    await act(() => sleep(30))
+    screen.getByText('data:undefined')
+
+    rerender(<Page keyValue={[]} />)
+    await act(() => sleep(30))
+    screen.getByText('data:undefined')
+    expect(fetcher).not.toHaveBeenCalled()
   })
 })

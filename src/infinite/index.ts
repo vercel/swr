@@ -128,115 +128,116 @@ export const infinite = (<Data, Error>(useSWRNext: SWRHook) =>
     // Actual SWR hook to load all pages in one fetcher.
     const swr = useSWRNext(
       infiniteKey,
-      async key => {
-        // get the revalidate context
-        const forceRevalidateAll = get()._i
-        const shouldRevalidatePage = get()._r
-        // Capture the cache's unload generation (bumped by every `unload()`
-        // call) so page responses that resolve after an unload are not
-        // written back to the cleared cache.
-        const state = SWRGlobalState.get(cache) as GlobalState
-        const unloadGeneration = state[8]
-        const unloadedDuringRequest = () => state[8] !== unloadGeneration
-        set({ _r: UNDEFINED })
+      fn
+        ? async key => {
+            // get the revalidate context
+            const forceRevalidateAll = get()._i
+            const shouldRevalidatePage = get()._r
+            // Capture the cache's unload generation (bumped by every `unload()`
+            // call) so page responses that resolve after an unload are not
+            // written back to the cleared cache.
+            const state = SWRGlobalState.get(cache) as GlobalState
+            const unloadGeneration = state[8]
+            const unloadedDuringRequest = () => state[8] !== unloadGeneration
+            set({ _r: UNDEFINED })
 
-        // return an array of page data
-        const data: Data[] = []
+            // return an array of page data
+            const data: Data[] = []
 
-        const pageSize = resolvePageSize()
-        const [getCache] = createCacheHelper<
-          Data,
-          SWRInfiniteCacheValue<Data[], any>
-        >(cache, key)
-        const cacheData = getCache().data
+            const pageSize = resolvePageSize()
+            const [getCache] = createCacheHelper<
+              Data,
+              SWRInfiniteCacheValue<Data[], any>
+            >(cache, key)
+            const cacheData = getCache().data
 
-        const revalidators = []
+            const revalidators = []
 
-        let previousPageData = null
-        for (let i = 0; i < pageSize; ++i) {
-          const [pageKey, pageArg] = serialize(
-            getKey(i, parallel ? null : previousPageData)
-          )
+            let previousPageData = null
+            for (let i = 0; i < pageSize; ++i) {
+              const [pageKey, pageArg] = serialize(
+                getKey(i, parallel ? null : previousPageData)
+              )
 
-          if (!pageKey) {
-            // `pageKey` is falsy, stop fetching new pages.
-            break
-          }
+              if (!pageKey) {
+                // `pageKey` is falsy, stop fetching new pages.
+                break
+              }
 
-          const [getSWRCache, setSWRCache] = createCacheHelper<
-            Data,
-            SWRInfiniteCacheValue<Data, any>
-          >(cache, pageKey)
+              const [getSWRCache, setSWRCache] = createCacheHelper<
+                Data,
+                SWRInfiniteCacheValue<Data, any>
+              >(cache, pageKey)
 
-          // Get the cached page data.
-          let pageData = getSWRCache().data as Data
-          // should fetch (or revalidate) if:
-          // - `revalidateAll` is enabled
-          // - `mutate()` called
-          // - the cache is missing
-          // - it's the first page and it's not the initial render
-          // - `revalidateOnMount` is enabled and it's on mount
-          // - cache for that page has changed
-          const shouldFetchPage =
-            revalidateAll ||
-            forceRevalidateAll ||
-            isUndefined(pageData) ||
-            (revalidateFirstPage && !i && !isUndefined(cacheData)) ||
-            shouldRevalidateOnMount ||
-            (cacheData &&
-              !isUndefined(cacheData[i]) &&
-              !config.compare(cacheData[i], pageData))
-          if (
-            fn &&
-            (typeof shouldRevalidatePage === 'function'
-              ? shouldRevalidatePage(pageData, pageArg)
-              : shouldFetchPage)
-          ) {
-            const revalidate = async () => {
-              const hasPreloadedRequest = pageKey in PRELOAD
-              if (!hasPreloadedRequest) {
-                pageData = await fn(pageArg)
+              // Get the cached page data.
+              let pageData = getSWRCache().data as Data
+              // should fetch (or revalidate) if:
+              // - `revalidateAll` is enabled
+              // - `mutate()` called
+              // - the cache is missing
+              // - it's the first page and it's not the initial render
+              // - `revalidateOnMount` is enabled and it's on mount
+              // - cache for that page has changed
+              const shouldFetchPage =
+                revalidateAll ||
+                forceRevalidateAll ||
+                isUndefined(pageData) ||
+                (revalidateFirstPage && !i && !isUndefined(cacheData)) ||
+                shouldRevalidateOnMount ||
+                (cacheData &&
+                  !isUndefined(cacheData[i]) &&
+                  !config.compare(cacheData[i], pageData))
+              if (
+                typeof shouldRevalidatePage === 'function'
+                  ? shouldRevalidatePage(pageData, pageArg)
+                  : shouldFetchPage
+              ) {
+                const revalidate = async () => {
+                  const hasPreloadedRequest = pageKey in PRELOAD
+                  if (!hasPreloadedRequest) {
+                    pageData = await fn(pageArg)
+                  } else {
+                    const req = PRELOAD[pageKey]
+                    // delete the preload cache key before resolving it
+                    // in case there's an error
+                    delete PRELOAD[pageKey]
+                    // get the page data from the preload cache
+                    pageData = await req
+                  }
+                  if (!unloadedDuringRequest()) {
+                    setSWRCache({ data: pageData, _k: pageArg })
+                  }
+                  data[i] = pageData
+                }
+                if (parallel) {
+                  revalidators.push(revalidate)
+                } else {
+                  await revalidate()
+                }
               } else {
-                const req = PRELOAD[pageKey]
-                // delete the preload cache key before resolving it
-                // in case there's an error
-                delete PRELOAD[pageKey]
-                // get the page data from the preload cache
-                pageData = await req
+                data[i] = pageData
               }
-              if (!unloadedDuringRequest()) {
-                setSWRCache({ data: pageData, _k: pageArg })
+              if (!parallel) {
+                previousPageData = pageData
               }
-              data[i] = pageData
             }
+
+            // flush all revalidateions in parallel
             if (parallel) {
-              revalidators.push(revalidate)
-            } else {
-              await revalidate()
+              await Promise.all(revalidators.map(r => r()))
             }
-          } else {
-            data[i] = pageData
+
+            // once we executed the data fetching based on the context, clear the
+            // context. Skipped after an unload so the cleared meta entry isn't
+            // re-created.
+            if (!unloadedDuringRequest()) {
+              set({ _i: UNDEFINED })
+            }
+
+            // return the data
+            return data
           }
-          if (!parallel) {
-            previousPageData = pageData
-          }
-        }
-
-        // flush all revalidateions in parallel
-        if (parallel) {
-          await Promise.all(revalidators.map(r => r()))
-        }
-
-        // once we executed the data fetching based on the context, clear the
-        // context. Skipped after an unload so the cleared meta entry isn't
-        // re-created.
-        if (!unloadedDuringRequest()) {
-          set({ _i: UNDEFINED })
-        }
-
-        // return the data
-        return data
-      },
+        : null,
       config
     )
 
