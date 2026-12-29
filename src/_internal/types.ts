@@ -419,6 +419,11 @@ export type ProviderConfiguration = {
   initReconnect: (callback: () => void) => (() => void) | void
 }
 
+// Infer one fetcher accepting all possible keys instead of a union of functions.
+type HookFetcher<Data, K extends Key> = [K] extends [null | undefined | false]
+  ? never
+  : (arg: Parameters<Fetcher<Data, K>>[0]) => FetcherResponse<Data>
+
 /**
  * The main useSWR hook interface with multiple overloads for different usage patterns.
  *
@@ -489,7 +494,7 @@ export interface SWRHook {
    */
   <Data = any, Error = any, SWRKey extends Key = StrictKey>(
     key: SWRKey,
-    fetcher: Fetcher<Data, SWRKey> | null
+    fetcher: HookFetcher<Data, SWRKey> | null
   ): SWRResponse<Data, Error>
 
   /**
