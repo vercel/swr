@@ -41,6 +41,11 @@ export function useString() {
     expectType<Equal<'/api/user', typeof key>>(true)
     return key
   })
+
+  useSWR(truthy() ? '/api/user' : '/api/posts', key => {
+    expectType<Equal<'/api/user' | '/api/posts', typeof key>>(true)
+    return key
+  })
 }
 
 export function useRecord() {
