@@ -232,4 +232,45 @@ describe('useSWR - config callbacks', () => {
     expect(discardedEvents).toEqual([key])
     expect(successEvents).toEqual([])
   })
+
+  it('should not throw when event callbacks are explicitly set to undefined', async () => {
+    const key = createKey()
+    const errKey = createKey()
+
+    function SuccessPage() {
+      const { data, error } = useSWR(key, () => createResponse('ok'), {
+        onSuccess: undefined,
+        onLoadingSlow: undefined,
+        onDiscarded: undefined,
+        loadingTimeout: 1
+      })
+      return (
+        <div>
+          ok:{data}:{error ? String(error) : 'none'}
+        </div>
+      )
+    }
+
+    function ErrorPage() {
+      const { error } = useSWR(
+        errKey,
+        () => createResponse(new Error('boom')),
+        {
+          onError: undefined,
+          onErrorRetry: undefined
+        }
+      )
+      return <div>err:{error?.message}</div>
+    }
+
+    renderWithConfig(
+      <>
+        <SuccessPage />
+        <ErrorPage />
+      </>
+    )
+
+    await screen.findByText('ok:ok:none')
+    await screen.findByText('err:boom')
+  })
 })
