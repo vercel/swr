@@ -173,7 +173,7 @@ export async function internalMutate<Data>(
       // If there's a race we don't update cache or broadcast the change,
       // just return the data.
       if (beforeMutationTs !== MUTATION[key][0]) {
-        if (isError) throw error
+        if (isError && throwOnError) throw error
         return data
       } else if (isError && hasOptimisticData && rollbackOnError(error)) {
         // Rollback. Always populate the cache in this case but without

@@ -325,6 +325,23 @@ describe('useSWR - local mutation', () => {
     ).rejects.toBeInstanceOf(Error)
   })
 
+  it.each([false, true])(
+    'should respect throwOnError: %s when a newer mutation supersedes a rejection',
+    async throwOnError => {
+      const key = createKey()
+      const error = new Error('stale')
+      const pending = globalMutate(key, Promise.reject(error), { throwOnError })
+      await globalMutate(key, 'latest', false)
+
+      if (throwOnError) {
+        await expect(pending).rejects.toBe(error)
+      } else {
+        await expect(pending).resolves.toBeUndefined()
+      }
+      await expect(globalMutate(key)).resolves.toBe('latest')
+    }
+  )
+
   it('globalMutate should return undefined if the key is serialized to "" ', async () => {
     // returns the data if the promise resolved
     expect(globalMutate(null, Promise.resolve('data'))).resolves.toBe(undefined)
