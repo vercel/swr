@@ -157,6 +157,8 @@ export interface SWRInfiniteCacheValue<Data = any, Error = any> extends State<
   // Page size is also cached to share the page data between hooks with the
   // same key.
   _l?: number
+  // Pages hidden by setSize(0). An explicit refresh marks them stale.
+  _cleared?: { size: number; from?: number }
   _k?: Arguments
   _r?: boolean | SWRInfiniteRevalidateFn
 }

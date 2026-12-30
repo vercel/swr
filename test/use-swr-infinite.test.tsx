@@ -209,6 +209,73 @@ describe('useSWRInfinite', () => {
     await screen.findByText('end.')
   })
 
+  it.each([
+    {
+      refresh: true,
+      revalidateFirstPage: false,
+      interrupt: 'refresh',
+      expected: [0, 0, 1, 2]
+    },
+    {
+      refresh: true,
+      revalidateFirstPage: false,
+      interrupt: 'clear',
+      expected: [0, 1, 2]
+    },
+    { refresh: true, revalidateFirstPage: true, expected: [0, 0, 1] },
+    { refresh: true, revalidateFirstPage: false, expected: [0, 1] },
+    { refresh: false, revalidateFirstPage: true, expected: [0, 0] },
+    { refresh: false, revalidateFirstPage: false, expected: [] }
+  ])(
+    'should refetch cleared pages on refresh=$refresh with revalidateFirstPage=$revalidateFirstPage (case $#)',
+    async ({ refresh, revalidateFirstPage, interrupt, expected }) => {
+      const key = createKey()
+      const fetcher = jest.fn(async (page: string) => page)
+      let update: (size: number) => Promise<unknown>
+      let reload: () => Promise<unknown>
+
+      function Page() {
+        const { data, mutate, setSize } = useSWRInfinite(
+          index => key + index,
+          fetcher,
+          { revalidateFirstPage }
+        )
+        update = setSize
+        reload = mutate
+        return <div>pages:{data?.length}</div>
+      }
+
+      renderWithConfig(<Page />)
+      await screen.findByText('pages:1')
+      const resize = (size: number) =>
+        act(async () => {
+          await update(size)
+        })
+      await resize(2)
+      await resize(3)
+      await resize(0)
+      fetcher.mockClear()
+      if (refresh) {
+        await act(async () => {
+          await reload()
+        })
+      }
+      await resize(1)
+      if (interrupt) {
+        await resize(0)
+        if (interrupt === 'refresh') {
+          await act(async () => {
+            await reload()
+          })
+        }
+        await resize(1)
+      }
+      await resize(2)
+      if (interrupt) await resize(3)
+      expect(fetcher.mock.calls).toEqual(expected.map(index => [key + index]))
+    }
+  )
+
   it('should skip fetching existing pages when loading more', async () => {
     let requests = 0
     const key = createKey()

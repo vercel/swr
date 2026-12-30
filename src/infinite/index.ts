@@ -130,6 +130,7 @@ export const infinite = (<Data, Error>(useSWRNext: SWRHook) =>
       infiniteKey,
       async key => {
         // get the revalidate context
+        const cleared = get()._cleared
         const forceRevalidateAll = get()._i
         const shouldRevalidatePage = get()._r
         // Capture the cache's unload generation (bumped by every `unload()`
@@ -180,6 +181,10 @@ export const infinite = (<Data, Error>(useSWRNext: SWRHook) =>
           const shouldFetchPage =
             revalidateAll ||
             forceRevalidateAll ||
+            (cleared &&
+              !isUndefined(cleared.from) &&
+              i >= cleared.from &&
+              i < cleared.size) ||
             isUndefined(pageData) ||
             (revalidateFirstPage && !i && !isUndefined(cacheData)) ||
             shouldRevalidateOnMount ||
@@ -231,6 +236,19 @@ export const infinite = (<Data, Error>(useSWRNext: SWRHook) =>
         // context. Skipped after an unload so the cleared meta entry isn't
         // re-created.
         if (!unloadedDuringRequest()) {
+          // A refresh at size zero has no visible pages to fetch. Revalidate
+          // those pages once as they return, without clearing shared page data.
+          if (cleared && get()._cleared === cleared) {
+            if (!pageSize && forceRevalidateAll) {
+              set({ _cleared: { size: cleared.size, from: 0 } })
+            } else if (pageSize) {
+              const from = Math.max(cleared.from ?? cleared.size, data.length)
+              set({
+                _cleared:
+                  from < cleared.size ? { size: cleared.size, from } : UNDEFINED
+              })
+            }
+          }
           set({ _i: UNDEFINED })
         }
 
@@ -284,7 +302,7 @@ export const infinite = (<Data, Error>(useSWRNext: SWRHook) =>
       (arg: number | ((size: number) => number)) => {
         // It is possible that the key is still falsy.
         if (!infiniteKey) return EMPTY_PROMISE
-        const [, changeSize] = createCacheHelper<
+        const [getSizeCache, changeSize] = createCacheHelper<
           Data,
           SWRInfiniteCacheValue<Data, any>
         >(cache, infiniteKey)
@@ -296,7 +314,13 @@ export const infinite = (<Data, Error>(useSWRNext: SWRHook) =>
         }
         if (typeof size != 'number') return EMPTY_PROMISE
 
-        changeSize({ _l: size })
+        // A second clear during a partial reload must keep the remaining pages.
+        const previousSize = resolvePageSize()
+        if (size === 0 && previousSize > 0 && !getSizeCache()._cleared) {
+          changeSize({ _l: size, _cleared: { size: previousSize } })
+        } else {
+          changeSize({ _l: size })
+        }
         lastPageSizeRef.current = size
 
         // Calculate the page data after the size change.
