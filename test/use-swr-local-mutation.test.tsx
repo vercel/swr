@@ -1365,6 +1365,31 @@ describe('useSWR - local mutation', () => {
     expect(previousValue2).toBe(0)
   })
 
+  it('should roll back overlapping optimistic mutations to an empty cache', async () => {
+    const key = createKey()
+    const error = new Error('failed')
+    const update = jest.fn(() => Promise.reject(error))
+    const optimisticData = jest.fn(() => 'second')
+
+    // Both optimistic writes happen before either rejection is handled.
+    const first = globalMutate(key, Promise.reject(error), {
+      optimisticData: 'first',
+      revalidate: false
+    })
+    const second = globalMutate(key, update, {
+      optimisticData,
+      revalidate: false
+    })
+    await Promise.all([
+      expect(first).rejects.toBe(error),
+      expect(second).rejects.toBe(error)
+    ])
+
+    expect(await globalMutate(key)).toBeUndefined()
+    expect(update).toHaveBeenCalledWith(undefined)
+    expect(optimisticData).toHaveBeenCalledWith(undefined, 'first')
+  })
+
   it('should rollback to the original value after multiple mutations', async () => {
     const key = createKey()
     const renderedData = []
