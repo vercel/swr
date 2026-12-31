@@ -22,8 +22,8 @@ import type {
 
 type KeyFilter = (key?: Arguments) => boolean
 type MutateState<Data> = State<Data, any> & {
-  // The previously committed data.
-  _c?: Data
+  // A backup can exist even when the previously committed data was undefined.
+  _c?: { data: Data | undefined }
 }
 
 export async function internalMutate<Data>(
@@ -136,8 +136,7 @@ export async function internalMutate<Data>(
     // that is going to be overridden by a `committedData`, or get reverted back.
     // `committedData` is the validated value that comes from a fetch or mutation.
     const displayedData = state.data
-    const currentData = state._c
-    const committedData = isUndefined(currentData) ? displayedData : currentData
+    const committedData = state._c ? state._c.data : displayedData
 
     // Do optimistic data update.
     if (hasOptimisticData) {
@@ -146,7 +145,7 @@ export async function internalMutate<Data>(
         : optimisticData
 
       // When we set optimistic data, backup the current committedData data in `_c`.
-      set({ data: optimisticData, _c: committedData })
+      set({ data: optimisticData, _c: state._c || { data: committedData } })
     }
 
     if (isFunction(data)) {
