@@ -312,6 +312,182 @@ describe('useSWRInfinite', () => {
     expect(requests).toEqual(4) // load page 3
   })
 
+  it.each([false, true])(
+    'should not bring back stale pages after a mutation and page size reset (parallel: %s)',
+    async parallel => {
+      const key = createKey()
+      const pages = [
+        ['keep-1', 'deleted-1'],
+        ['keep-2', 'deleted-2']
+      ]
+      const fetcher = jest.fn(([, index]: [string, number]) =>
+        createResponse(pages[index])
+      )
+
+      function Page() {
+        const { data, isValidating, mutate, setSize } = useSWRInfinite(
+          index => [key, index] as [string, number],
+          fetcher,
+          { initialSize: 2, revalidateFirstPage: false, parallel }
+        )
+        return (
+          <>
+            <div>{`items:${data?.flat().join(',') ?? ''}`}</div>
+            <div>{`validating:${isValidating}`}</div>
+            <button
+              onClick={() => {
+                pages[0] = ['keep-1', 'keep-2']
+                pages[1] = ['new-2']
+                mutate(
+                  current =>
+                    current?.map(page =>
+                      page.filter(item => !item.startsWith('deleted'))
+                    ),
+                  { revalidate: false }
+                )
+              }}
+            >
+              delete notifications
+            </button>
+            <button onClick={() => setSize(1)}>reset pages</button>
+            <button onClick={() => setSize(2)}>load more</button>
+          </>
+        )
+      }
+
+      renderWithConfig(<Page />)
+      await screen.findByText('items:keep-1,deleted-1,keep-2,deleted-2')
+
+      fireEvent.click(screen.getByText('delete notifications'))
+      await screen.findByText('items:keep-1,keep-2')
+      expect(fetcher).toHaveBeenCalledTimes(2)
+
+      fireEvent.click(screen.getByText('reset pages'))
+      await screen.findByText('validating:false')
+      expect(screen.queryByText(/items:.*deleted/)).toBeNull()
+
+      fireEvent.click(screen.getByText('load more'))
+      await screen.findByText('items:keep-1,keep-2,new-2')
+      expect(fetcher.mock.calls.map(([[, index]]) => index)).toEqual([
+        0, 1, 0, 1
+      ])
+    }
+  )
+
+  it('should keep a refreshed cursor page when a pre-mutation request settles late', async () => {
+    type CursorPage = { value: string; next: string | null }
+    const key = createKey()
+    const staleFirst = { value: 'old first', next: 'old cursor' }
+    const pages: Record<string, CursorPage> = {
+      first: staleFirst,
+      'old cursor': { value: 'old second', next: null },
+      'new cursor': { value: 'new second', next: null }
+    }
+    let finishOldRequest!: (page: CursorPage) => void
+    const oldRequest = new Promise<CursorPage>(resolve => {
+      finishOldRequest = resolve
+    })
+    let refreshResult: Promise<CursorPage[] | undefined>
+    let pauseNextRequest = false
+    const pageKey = (cursor: string): [string, string] => [key, cursor]
+    const fetcher = jest.fn(([, cursor]: [string, string]) => {
+      if (pauseNextRequest) {
+        pauseNextRequest = false
+        return oldRequest
+      }
+      return createResponse(pages[cursor])
+    })
+
+    function Page() {
+      const { data, mutate, setSize } = useSWRInfinite(
+        (index, previous: CursorPage | null) =>
+          index === 0
+            ? pageKey('first')
+            : previous?.next
+              ? pageKey(previous.next)
+              : null,
+        fetcher,
+        { initialSize: 2, revalidateFirstPage: false }
+      )
+      const { data: firstPage } = useSWR<CursorPage>(pageKey('first'), null)
+      return (
+        <>
+          <div>{`pages:${data?.map(page => page.value).join(',') ?? ''}`}</div>
+          <div>{`shared first:${firstPage?.value ?? ''}`}</div>
+          <button
+            onClick={() => {
+              pauseNextRequest = true
+              refreshResult = mutate()
+            }}
+          >
+            refresh before deleting
+          </button>
+          <button
+            onClick={() => {
+              pages.first = { value: 'new first', next: 'new cursor' }
+              mutate([pages.first], { revalidate: false })
+            }}
+          >
+            delete
+          </button>
+          <button onClick={() => setSize(1)}>reset pages</button>
+          <button onClick={() => setSize(2)}>load more</button>
+        </>
+      )
+    }
+
+    renderWithConfig(<Page />)
+    await screen.findByText('pages:old first,old second')
+    fireEvent.click(screen.getByText('refresh before deleting'))
+    expect(fetcher).toHaveBeenCalledTimes(3)
+    fireEvent.click(screen.getByText('delete'))
+    fireEvent.click(screen.getByText('reset pages'))
+    await screen.findByText('shared first:new first')
+    fireEvent.click(screen.getByText('load more'))
+    await screen.findByText('pages:new first,new second')
+
+    await act(async () => {
+      finishOldRequest(staleFirst)
+      await refreshResult
+    })
+    expect(screen.getByText('shared first:new first')).toBeInTheDocument()
+    expect(screen.getByText('pages:new first,new second')).toBeInTheDocument()
+  })
+
+  it('should retain locally mutated pages during resize without a fetcher', async () => {
+    const key = createKey()
+    const fetcher = jest.fn(([, index]: [string, number]) =>
+      createResponse(`old-${index}`)
+    )
+
+    function Page({ enabled }: { enabled: boolean }) {
+      const { data, mutate, setSize } = useSWRInfinite(
+        index => [key, index] as [string, number],
+        enabled ? fetcher : null,
+        { initialSize: 2, revalidateFirstPage: false }
+      )
+      return (
+        <>
+          <div>{`pages:${data?.join(',') ?? ''}`}</div>
+          <button onClick={() => mutate(['new-0', 'old-1'], false)}>
+            update
+          </button>
+          <button onClick={() => setSize(1)}>reset pages</button>
+        </>
+      )
+    }
+
+    const { rerender } = renderWithConfig(<Page enabled />)
+    await screen.findByText('pages:old-0,old-1')
+    fireEvent.click(screen.getByText('update'))
+    await screen.findByText('pages:new-0,old-1')
+
+    rerender(<Page enabled={false} />)
+    fireEvent.click(screen.getByText('reset pages'))
+    await screen.findByText('pages:new-0')
+    expect(fetcher).toHaveBeenCalledTimes(2)
+  })
+
   it('should cache page count', async () => {
     let toggle
 

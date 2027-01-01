@@ -159,4 +159,6 @@ export interface SWRInfiniteCacheValue<Data = any, Error = any> extends State<
   _l?: number
   _k?: Arguments
   _r?: boolean | SWRInfiniteRevalidateFn
+  // Half-open range of cached pages invalidated by a local mutation.
+  _s?: [start: number, end: number]
 }
