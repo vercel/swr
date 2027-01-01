@@ -663,19 +663,17 @@ export const useSWRHandler = <Data = any, Error = any>(
         // cacheData might be different from newData even when compare fn returns True
         finalState.data = compare(cacheData, newData) ? cacheData : newData
 
-        // onSuccess can mutate this key, start another request or clear the
-        // cache. Publish first so this request cannot overwrite those changes.
+        // Publishing can synchronously switch the hook to another key.
+        // Capture the eligible callback before notifying subscribers.
+        const successConfig =
+          shouldStartNewRequest && callbackSafeguard() ? getConfig() : UNDEFINED
+
+        // Publish first so a mutation or new request started by onSuccess wins.
         loading = false
         publishingSuccess = true
         finishRequestAndUpdateState()
         publishingSuccess = false
-
-        // Trigger the successful callback if it's the original request.
-        if (shouldStartNewRequest) {
-          if (callbackSafeguard()) {
-            getConfig().onSuccess(newData, key, config)
-          }
-        }
+        successConfig?.onSuccess(newData, key, config)
       } catch (err: any) {
         // A throwing cache provider is not a fetch failure to retry.
         if (publishingSuccess) throw err

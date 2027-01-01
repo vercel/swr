@@ -1,5 +1,6 @@
 import { fireEvent, screen } from '@testing-library/react'
 import { useState, act } from 'react'
+import { flushSync } from 'react-dom'
 import useSWR, { useSWRConfig } from 'swr'
 import {
   createResponse,
@@ -89,6 +90,36 @@ describe('useSWR - revalidate', () => {
 
     await act(() => sleep(150))
     screen.getByText('data: 1')
+  })
+
+  it('should call the original onSuccess when publishing the result changes the key', async () => {
+    const first = createKey()
+    const second = first + '-next'
+    const onFirst = jest.fn()
+    const onSecond = jest.fn()
+    const provider = new Map()
+    const set = provider.set.bind(provider)
+    let switchKey: () => void
+    provider.set = (key, value) => {
+      set(key, value)
+      if (key === first && value.data === 'done') flushSync(switchKey)
+      return provider
+    }
+
+    function Page() {
+      const [key, setKey] = useState(first)
+      switchKey = () => setKey(second)
+      useSWR(key, key === first ? () => 'done' : null, {
+        onSuccess: key === first ? onFirst : onSecond
+      })
+      return <div>{key}</div>
+    }
+
+    renderWithConfig(<Page />, { provider: () => provider })
+    await screen.findByText(second)
+    expect(onFirst).toHaveBeenCalledTimes(1)
+    expect(onFirst).toHaveBeenCalledWith('done', first, expect.anything())
+    expect(onSecond).not.toHaveBeenCalled()
   })
 
   it('should keep the result of a mutation started by onSuccess', async () => {
