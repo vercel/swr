@@ -546,6 +546,7 @@ export const useSWRHandler = <Data = any, Error = any>(
         isValidating: false,
         isLoading: false
       }
+      let publishingSuccess = false
       const finishRequestAndUpdateState = () => {
         setCache(finalState)
       }
@@ -662,13 +663,21 @@ export const useSWRHandler = <Data = any, Error = any>(
         // cacheData might be different from newData even when compare fn returns True
         finalState.data = compare(cacheData, newData) ? cacheData : newData
 
-        // Trigger the successful callback if it's the original request.
-        if (shouldStartNewRequest) {
-          if (callbackSafeguard()) {
-            getConfig().onSuccess(newData, key, config)
-          }
-        }
+        // Publishing can synchronously switch the hook to another key.
+        // Capture the eligible callback before notifying subscribers.
+        const successConfig =
+          shouldStartNewRequest && callbackSafeguard() ? getConfig() : UNDEFINED
+
+        // Publish first so a mutation or new request started by onSuccess wins.
+        loading = false
+        publishingSuccess = true
+        finishRequestAndUpdateState()
+        publishingSuccess = false
+        successConfig?.onSuccess(newData, key, config)
       } catch (err: any) {
+        // A throwing cache provider is not a fetch failure to retry.
+        if (publishingSuccess) throw err
+
         registerSettledTags()
         cleanupState()
 
@@ -719,13 +728,10 @@ export const useSWRHandler = <Data = any, Error = any>(
             }
           }
         }
+
+        loading = false
+        finishRequestAndUpdateState()
       }
-
-      // Mark loading as stopped.
-      loading = false
-
-      // Update the current hook's state.
-      finishRequestAndUpdateState()
 
       return true
     },
