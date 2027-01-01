@@ -91,6 +91,109 @@ describe('useSWR - revalidate', () => {
     screen.getByText('data: 1')
   })
 
+  it('should keep the result of a mutation started by onSuccess', async () => {
+    const key = createKey()
+
+    function Page() {
+      const { mutate } = useSWRConfig()
+      const { data } = useSWR(key, () => 'server', {
+        onSuccess: () => {
+          void mutate(key, current => current + ' + local', false)
+        }
+      })
+      return <div>data:{data}</div>
+    }
+
+    renderWithConfig(<Page />)
+    await screen.findByText('data:server + local')
+  })
+
+  it('should keep the next request validating when onSuccess revalidates a tag', async () => {
+    const key = createKey()
+    let resolve!: (data: string) => void
+    const next = new Promise<string>(done => {
+      resolve = done
+    })
+    const fetcher = jest.fn(() => next).mockResolvedValueOnce('first')
+
+    function Page() {
+      const { revalidateTag } = useSWRConfig()
+      const { data, isValidating, isLoading } = useSWR(key, fetcher, {
+        tags: ['items'],
+        onSuccess: value => {
+          if (value === 'first') void revalidateTag('items')
+        }
+      })
+      return (
+        <div>
+          {data}:{isValidating ? 'validating' : 'idle'}:
+          {isLoading ? 'loading' : 'ready'}
+        </div>
+      )
+    }
+
+    renderWithConfig(<Page />)
+    await screen.findByText('first:validating:ready')
+    expect(fetcher).toHaveBeenCalledTimes(2)
+
+    await act(async () => resolve('second'))
+    screen.getByText('second:idle:ready')
+  })
+
+  it('should leave the cache empty when onSuccess unloads it', async () => {
+    const key = createKey()
+    const provider = new Map()
+    const onSuccess = jest.fn()
+
+    function Page() {
+      const { unload } = useSWRConfig()
+      const { data } = useSWR(key, () => 'server', {
+        onSuccess: () => {
+          unload({ revalidate: false })
+          onSuccess()
+        }
+      })
+      return <div>data:{data}</div>
+    }
+
+    renderWithConfig(<Page />, { provider: () => provider })
+    await nextTick()
+    expect(onSuccess).toHaveBeenCalledTimes(1)
+    expect(provider.size).toBe(0)
+    screen.getByText('data:')
+  })
+
+  it('should not retry a successful request when the cache write fails', async () => {
+    const key = createKey()
+    const error = new Error('cache write failed')
+    const provider = new Map()
+    const set = provider.set.bind(provider)
+    provider.set = (k, value) => {
+      if (value.data === 'fresh') throw error
+      return set(k, value)
+    }
+    const onError = jest.fn()
+    const onErrorRetry = jest.fn()
+    let revalidate: () => Promise<unknown>
+
+    function Page() {
+      const { mutate } = useSWR(key, () => 'fresh', {
+        revalidateOnMount: false,
+        onError,
+        onErrorRetry
+      })
+      revalidate = mutate
+      return null
+    }
+
+    renderWithConfig(<Page />, { provider: () => provider })
+    await act(async () => {
+      await expect(revalidate()).rejects.toBe(error)
+    })
+    expect(onError).not.toHaveBeenCalled()
+    expect(onErrorRetry).not.toHaveBeenCalled()
+  })
+
   it('should keep isValidating be true when there are two concurrent requests', async () => {
     const key = createKey()
     function Page() {
