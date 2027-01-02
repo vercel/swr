@@ -80,6 +80,11 @@ const use =
 
 const WITH_DEDUPE = { dedupe: true }
 
+type InternalRevalidatorOptions = RevalidatorOptions & {
+  [REVALIDATE_ALL_ON_MOUNT]?: Revalidator
+  joinedRequestAt?: number
+}
+
 type ConsumedCacheData = WeakMap<CacheData, Set<string>>
 
 const isCacheDataConsumed = (
@@ -221,7 +226,8 @@ export const useSWRHandler = <Data = any, Error = any>(
   // Refs to keep the key and config.
   const keyRef = useRef(key)
   const fetcherRef = useRef(fetcher)
-  const pendingMountRevalidationRef = useRef<Revalidator>(UNDEFINED)
+  const pendingMountRevalidationRef =
+    useRef<InternalRevalidatorOptions>(UNDEFINED)
   const configRef = useRef(config)
   const getConfig = () => configRef.current
   const isActive = () => getConfig().isVisible() && getConfig().isOnline()
@@ -478,11 +484,7 @@ export const useSWRHandler = <Data = any, Error = any>(
   // The revalidation function is a carefully crafted wrapper of the original
   // `fetcher`, to correctly handle the many edge cases.
   const revalidate = useCallback(
-    async (
-      revalidateOpts?: RevalidatorOptions & {
-        [REVALIDATE_ALL_ON_MOUNT]?: Revalidator
-      }
-    ): Promise<boolean> => {
+    async (revalidateOpts?: InternalRevalidatorOptions): Promise<boolean> => {
       const currentFetcher = fetcherRef.current
 
       if (
@@ -592,17 +594,33 @@ export const useSWRHandler = <Data = any, Error = any>(
             markCacheDataConsumed(consumedCacheData, serverCacheData, key)
           }
           requestStarted = true
+          const pendingMount = pendingMountRevalidationRef.current
+          const ownsPendingMount =
+            pendingMount?.[REVALIDATE_ALL_ON_MOUNT] === revalidate
           FETCH[key] = [
             shouldUseRSCPreload
               ? preloadedData
-              : revalidateAllOnMount ||
-                  pendingMountRevalidationRef.current === revalidate
+              : revalidateAllOnMount || ownsPendingMount
                 ? (currentFetcher as BareFetcher<Data>)(fnArg, () => {
-                    // A fetch that uses mount policy can satisfy the queued frame.
-                    if (pendingMountRevalidationRef.current === revalidate) {
-                      pendingMountRevalidationRef.current = UNDEFINED
+                    const hasQueuedMount =
+                      pendingMountRevalidationRef.current === pendingMount
+                    // A synchronous fetcher runs before its FETCH entry is stored.
+                    const isCurrentRequest =
+                      isUndefined(startAt) || FETCH[key]?.[1] === startAt
+                    // A delayed wrapper may forward after the frame joined this fetch.
+                    if (
+                      ownsPendingMount &&
+                      isCurrentRequest &&
+                      (hasQueuedMount ||
+                        (!isUndefined(startAt) &&
+                          pendingMount.joinedRequestAt === startAt))
+                    ) {
+                      if (hasQueuedMount) {
+                        pendingMountRevalidationRef.current = UNDEFINED
+                      }
                       revalidateAllOnMount = true
                     }
+                    if (!isCurrentRequest) revalidateAllOnMount = false
                     return revalidateAllOnMount
                   })
                 : currentFetcher(fnArg as DefinitelyTruthy<Key>),
@@ -721,10 +739,10 @@ export const useSWRHandler = <Data = any, Error = any>(
                   key,
                   currentConfig,
                   _opts => {
-                    const revalidator = EVENT_REVALIDATORS[key]?.[0]
-                    if (revalidator) {
+                    const revalidators = EVENT_REVALIDATORS[key]
+                    if (revalidators && revalidators[0]) {
                       // The receiving hook checks ownership of the mount policy.
-                      revalidator(
+                      revalidators[0](
                         revalidateEvents.ERROR_REVALIDATE_EVENT,
                         revalidateAllOnMount
                           ? { ..._opts, [REVALIDATE_ALL_ON_MOUNT]: revalidate }
@@ -887,7 +905,6 @@ export const useSWRHandler = <Data = any, Error = any>(
     // Keep the original key in the cache.
     setCache({ _k: fnArg })
 
-    let cancelled = false
     // Trigger a revalidation
     if (shouldDoInitialRevalidation) {
       // Performance optimization: if a request is already in progress for this key,
@@ -895,20 +912,20 @@ export const useSWRHandler = <Data = any, Error = any>(
       if (!FETCH[key]) {
         // Keep the infinite mount request's page policy even if a rerender
         // updates the fetcher before it starts.
-        const mountOptions = config[REVALIDATE_ALL_ON_MOUNT]
+        const mountOptions: InternalRevalidatorOptions | undefined = config[
+          REVALIDATE_ALL_ON_MOUNT
+        ]
           ? { ...WITH_DEDUPE, [REVALIDATE_ALL_ON_MOUNT]: revalidate }
           : UNDEFINED
         if (isUndefined(data) || IS_SERVER) {
           // Revalidate immediately.
           revalidate(mountOptions || WITH_DEDUPE)
         } else if (mountOptions) {
-          pendingMountRevalidationRef.current = revalidate
+          pendingMountRevalidationRef.current = mountOptions
           rAF(() => {
-            if (
-              !cancelled &&
-              pendingMountRevalidationRef.current === revalidate
-            ) {
+            if (pendingMountRevalidationRef.current === mountOptions) {
               pendingMountRevalidationRef.current = UNDEFINED
+              mountOptions.joinedRequestAt = FETCH[key]?.[1]
               revalidate(mountOptions)
             }
           })
@@ -921,8 +938,10 @@ export const useSWRHandler = <Data = any, Error = any>(
     }
 
     return () => {
-      cancelled = true
-      if (pendingMountRevalidationRef.current === revalidate) {
+      if (
+        pendingMountRevalidationRef.current?.[REVALIDATE_ALL_ON_MOUNT] ===
+        revalidate
+      ) {
         pendingMountRevalidationRef.current = UNDEFINED
       }
       // Mark it as unmounted.
