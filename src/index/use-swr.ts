@@ -23,13 +23,16 @@ import {
   revalidateEvents,
   mergeObjects,
   isPromiseLike,
-  noop
+  noop,
+  REVALIDATE_ALL_ON_MOUNT
 } from '../_internal'
 import type {
   State,
+  BareFetcher,
   Fetcher,
   Key,
   SWRResponse,
+  Revalidator,
   RevalidatorOptions,
   FullConfiguration,
   SWRHook,
@@ -76,6 +79,11 @@ const use =
   })
 
 const WITH_DEDUPE = { dedupe: true }
+
+type InternalRevalidatorOptions = RevalidatorOptions & {
+  [REVALIDATE_ALL_ON_MOUNT]?: Revalidator
+  joinedRequestAt?: number
+}
 
 type ConsumedCacheData = WeakMap<CacheData, Set<string>>
 
@@ -182,7 +190,7 @@ const sub = () => noop
 export const useSWRHandler = <Data = any, Error = any>(
   _key: Key,
   fetcher: Fetcher<Data> | null,
-  config: FullConfiguration
+  config: FullConfiguration & { [REVALIDATE_ALL_ON_MOUNT]?: boolean }
 ) => {
   const {
     cache,
@@ -218,6 +226,8 @@ export const useSWRHandler = <Data = any, Error = any>(
   // Refs to keep the key and config.
   const keyRef = useRef(key)
   const fetcherRef = useRef(fetcher)
+  const pendingMountRevalidationRef =
+    useRef<InternalRevalidatorOptions>(UNDEFINED)
   const configRef = useRef(config)
   const getConfig = () => configRef.current
   const isActive = () => getConfig().isVisible() && getConfig().isOnline()
@@ -474,7 +484,7 @@ export const useSWRHandler = <Data = any, Error = any>(
   // The revalidation function is a carefully crafted wrapper of the original
   // `fetcher`, to correctly handle the many edge cases.
   const revalidate = useCallback(
-    async (revalidateOpts?: RevalidatorOptions): Promise<boolean> => {
+    async (revalidateOpts?: InternalRevalidatorOptions): Promise<boolean> => {
       const currentFetcher = fetcherRef.current
 
       if (
@@ -493,6 +503,7 @@ export const useSWRHandler = <Data = any, Error = any>(
       let tagsRegistered = false
       const unloadGeneration = globalState[8]
       const opts = revalidateOpts || {}
+      let revalidateAllOnMount = opts[REVALIDATE_ALL_ON_MOUNT] === revalidate
       const registerSettledTags = () => {
         if (
           tagsRegistered ||
@@ -583,10 +594,36 @@ export const useSWRHandler = <Data = any, Error = any>(
             markCacheDataConsumed(consumedCacheData, serverCacheData, key)
           }
           requestStarted = true
+          const pendingMount = pendingMountRevalidationRef.current
+          const ownsPendingMount =
+            pendingMount?.[REVALIDATE_ALL_ON_MOUNT] === revalidate
           FETCH[key] = [
             shouldUseRSCPreload
               ? preloadedData
-              : currentFetcher(fnArg as DefinitelyTruthy<Key>),
+              : revalidateAllOnMount || ownsPendingMount
+                ? (currentFetcher as BareFetcher<Data>)(fnArg, () => {
+                    const hasQueuedMount =
+                      pendingMountRevalidationRef.current === pendingMount
+                    // A synchronous fetcher runs before its FETCH entry is stored.
+                    const isCurrentRequest =
+                      isUndefined(startAt) || FETCH[key]?.[1] === startAt
+                    // A delayed wrapper may forward after the frame joined this fetch.
+                    if (
+                      ownsPendingMount &&
+                      isCurrentRequest &&
+                      (hasQueuedMount ||
+                        (!isUndefined(startAt) &&
+                          pendingMount.joinedRequestAt === startAt))
+                    ) {
+                      if (hasQueuedMount) {
+                        pendingMountRevalidationRef.current = UNDEFINED
+                      }
+                      revalidateAllOnMount = true
+                    }
+                    if (!isCurrentRequest) revalidateAllOnMount = false
+                    return revalidateAllOnMount
+                  })
+                : currentFetcher(fnArg as DefinitelyTruthy<Key>),
             getTimestamp()
           ]
           if (shouldUseRSCPreload && PRELOAD[key]) {
@@ -704,9 +741,12 @@ export const useSWRHandler = <Data = any, Error = any>(
                   _opts => {
                     const revalidators = EVENT_REVALIDATORS[key]
                     if (revalidators && revalidators[0]) {
+                      // The receiving hook checks ownership of the mount policy.
                       revalidators[0](
                         revalidateEvents.ERROR_REVALIDATE_EVENT,
-                        _opts
+                        revalidateAllOnMount
+                          ? { ..._opts, [REVALIDATE_ALL_ON_MOUNT]: revalidate }
+                          : _opts
                       )
                     }
                   },
@@ -870,9 +910,25 @@ export const useSWRHandler = <Data = any, Error = any>(
       // Performance optimization: if a request is already in progress for this key,
       // skip the revalidation to avoid redundant work
       if (!FETCH[key]) {
+        // Keep the infinite mount request's page policy even if a rerender
+        // updates the fetcher before it starts.
+        const mountOptions: InternalRevalidatorOptions | undefined = config[
+          REVALIDATE_ALL_ON_MOUNT
+        ]
+          ? { ...WITH_DEDUPE, [REVALIDATE_ALL_ON_MOUNT]: revalidate }
+          : UNDEFINED
         if (isUndefined(data) || IS_SERVER) {
           // Revalidate immediately.
-          softRevalidate()
+          revalidate(mountOptions || WITH_DEDUPE)
+        } else if (mountOptions) {
+          pendingMountRevalidationRef.current = mountOptions
+          rAF(() => {
+            if (pendingMountRevalidationRef.current === mountOptions) {
+              pendingMountRevalidationRef.current = UNDEFINED
+              mountOptions.joinedRequestAt = FETCH[key]?.[1]
+              revalidate(mountOptions)
+            }
+          })
         } else {
           // Delay the revalidate if we have data to return so we won't block
           // rendering.
@@ -882,6 +938,12 @@ export const useSWRHandler = <Data = any, Error = any>(
     }
 
     return () => {
+      if (
+        pendingMountRevalidationRef.current?.[REVALIDATE_ALL_ON_MOUNT] ===
+        revalidate
+      ) {
+        pendingMountRevalidationRef.current = UNDEFINED
+      }
       // Mark it as unmounted.
       unmountedRef.current = true
 
@@ -991,7 +1053,11 @@ export const useSWRHandler = <Data = any, Error = any>(
     }
     const revalidation =
       hasKeyButNoData && isUndefined(preloadData)
-        ? revalidate(WITH_DEDUPE)
+        ? revalidate(
+            config[REVALIDATE_ALL_ON_MOUNT]
+              ? { ...WITH_DEDUPE, [REVALIDATE_ALL_ON_MOUNT]: revalidate }
+              : WITH_DEDUPE
+          )
         : resolvedUndef
     if (!isUndefined(returnedData) && hasKeyButNoData) {
       // @ts-ignore modify react promise status

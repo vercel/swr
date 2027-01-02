@@ -1,8 +1,8 @@
 import SWRConfig from './utils/config-context'
 import * as revalidateEvents from './events'
-import { INFINITE_PREFIX } from './constants'
+import { INFINITE_PREFIX, REVALIDATE_ALL_ON_MOUNT } from './constants'
 
-export { SWRConfig, revalidateEvents, INFINITE_PREFIX }
+export { SWRConfig, revalidateEvents, INFINITE_PREFIX, REVALIDATE_ALL_ON_MOUNT }
 
 export { initCache } from './utils/cache'
 export {
