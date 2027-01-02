@@ -13,6 +13,7 @@ import {
   serialize,
   withMiddleware,
   INFINITE_PREFIX,
+  REVALIDATE_ALL_ON_MOUNT,
   SWRGlobalState,
   cache as defaultCache
 } from '../_internal'
@@ -122,16 +123,22 @@ export const infinite = (<Data, Error>(useSWRNext: SWRHook) =>
       // `initialSize` isn't allowed to change during the lifecycle
     }, [infiniteKey, cache])
 
-    // Needs to check didMountRef during mounting, not in the fetcher
-    const shouldRevalidateOnMount = revalidateOnMount && !didMountRef.current
+    const swrConfig =
+      revalidateOnMount && !didMountRef.current
+        ? { ...config, [REVALIDATE_ALL_ON_MOUNT]: true }
+        : config
 
     // Actual SWR hook to load all pages in one fetcher.
     const swr = useSWRNext(
       infiniteKey,
-      async key => {
+      async (key, takeMountRevalidation?: () => boolean) => {
         // get the revalidate context
         const forceRevalidateAll = get()._i
         const shouldRevalidatePage = get()._r
+        const shouldRevalidateOnMount =
+          !!fn &&
+          typeof shouldRevalidatePage !== 'function' &&
+          takeMountRevalidation?.()
         // Capture the cache's unload generation (bumped by every `unload()`
         // call) so page responses that resolve after an unload are not
         // written back to the cleared cache.
@@ -237,7 +244,7 @@ export const infinite = (<Data, Error>(useSWRNext: SWRHook) =>
         // return the data
         return data
       },
-      config
+      swrConfig
     )
 
     const mutate = useCallback(
