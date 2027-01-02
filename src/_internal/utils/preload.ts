@@ -11,6 +11,7 @@ import { SWRGlobalState } from './global-state'
 import { isUndefined } from './shared'
 import { INFINITE_PREFIX } from '../constants'
 import { IS_SERVER } from './env'
+import { getTimestamp } from './timestamp'
 
 // Basically same as Fetcher but without Conditional Fetching
 type PreloadFetcher<
@@ -40,11 +41,12 @@ export const preload = <
 
   // Prevent preload to be called multiple times before used.
   if (PRELOAD[key]) {
-    return PRELOAD[key] as ReturnType<Fetcher>
+    return PRELOAD[key][0] as ReturnType<Fetcher>
   }
 
+  const startedAt = getTimestamp()
   const req = fetcher(fnArg) as ReturnType<Fetcher>
-  PRELOAD[key] = req
+  PRELOAD[key] = [req, startedAt]
   return req
 }
 
@@ -66,7 +68,7 @@ export const middleware: Middleware =
         const req = PRELOAD[key]
         if (isUndefined(req)) return fetcher_(...args)
         delete PRELOAD[key]
-        return req
+        return req[0]
       })
     return useSWRNext(key_, fetcher, config)
   }

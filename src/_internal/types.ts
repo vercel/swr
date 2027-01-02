@@ -16,8 +16,8 @@ export type GlobalState = [
   Record<string, [number, number]>,
   /** Fetch cache: Maps cache keys to [data, timestamp] tuples */
   Record<string, [any, number]>,
-  /** Preload cache: Maps cache keys to fetcher responses */
-  Record<string, FetcherResponse<any>>,
+  /** Preload cache: Maps cache keys to [response, start timestamp] tuples */
+  Record<string, [FetcherResponse<any>, number]>,
   /** Scoped mutator function for cache updates */
   ScopedMutator,
   /** Cache setter function with prev/current value comparison */

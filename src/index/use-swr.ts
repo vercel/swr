@@ -242,7 +242,7 @@ export const useSWRHandler = <Data = any, Error = any>(
     : fallbackData
   const serverCacheData = config.cacheData
   const configCacheData = !key ? UNDEFINED : serverCacheData?.[key]
-  const req = key ? PRELOAD[key] : UNDEFINED
+  const req = key ? PRELOAD[key]?.[0] : UNDEFINED
   // `cacheData` is request-scoped data provided by a Server Component through
   // `SWRConfig`'s context. It's only used when there's no in-flight client
   // `preload()` response (`req`) for the same key.

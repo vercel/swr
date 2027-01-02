@@ -14,6 +14,8 @@ import {
   withMiddleware,
   INFINITE_PREFIX,
   SWRGlobalState,
+  getTimestamp,
+  noop,
   cache as defaultCache
 } from '../_internal'
 import type {
@@ -140,14 +142,23 @@ export const infinite = (<Data, Error>(useSWRNext: SWRHook) =>
           _r: shouldRevalidatePage,
           _s: stalePages
         } = get()
-        let nextStalePage = stalePages?.[0] ?? -1
+        const invalidatedAt = stalePages?.invalidatedAt
+        const startedAt = getTimestamp()
+        let nextStalePage = stalePages?.start ?? -1
         // Capture the cache's unload generation (bumped by every `unload()`
         // call) so page responses that resolve after an unload are not
         // written back to the cleared cache.
         const state = SWRGlobalState.get(cache) as GlobalState
         const unloadGeneration = state[8]
-        const unloadedDuringRequest = () => state[8] !== unloadGeneration
-        set({ _r: UNDEFINED })
+        const canWritePages = () => {
+          const current = get()
+          return (
+            state[8] === unloadGeneration &&
+            current._q === startedAt &&
+            current._s?.invalidatedAt === invalidatedAt
+          )
+        }
+        set({ _r: UNDEFINED, _q: startedAt })
 
         // return an array of page data
         const data: Data[] = []
@@ -180,7 +191,7 @@ export const infinite = (<Data, Error>(useSWRNext: SWRHook) =>
           // Get the cached page data.
           let pageData = getSWRCache().data as Data
           const isStalePage =
-            stalePages && i >= stalePages[0] && i < stalePages[1]
+            stalePages && i >= stalePages.start && i < stalePages.end
           // should fetch (or revalidate) if:
           // - `revalidateAll` is enabled
           // - `mutate()` called
@@ -206,18 +217,18 @@ export const infinite = (<Data, Error>(useSWRNext: SWRHook) =>
           ) {
             if (isStalePage && i === nextStalePage) nextStalePage++
             const revalidate = async () => {
-              const hasPreloadedRequest = pageKey in PRELOAD
-              if (!hasPreloadedRequest) {
-                pageData = await fn(pageArg)
+              const preload = PRELOAD[pageKey]
+              if (preload) delete PRELOAD[pageKey]
+              if (
+                preload &&
+                (!isStalePage || preload[1] >= stalePages.invalidatedAt)
+              ) {
+                pageData = await preload[0]
               } else {
-                const req = PRELOAD[pageKey]
-                // delete the preload cache key before resolving it
-                // in case there's an error
-                delete PRELOAD[pageKey]
-                // get the page data from the preload cache
-                pageData = await req
+                if (preload) void Promise.resolve(preload[0]).catch(noop)
+                pageData = await fn(pageArg)
               }
-              if (!unloadedDuringRequest() && get()._s === stalePages) {
+              if (canWritePages()) {
                 setSWRCache({ data: pageData, _k: pageArg })
               }
               data[i] = pageData
@@ -244,16 +255,13 @@ export const infinite = (<Data, Error>(useSWRNext: SWRHook) =>
         // once we executed the data fetching based on the context, clear the
         // context. Skipped after an unload so the cleared meta entry isn't
         // re-created.
-        if (!unloadedDuringRequest()) {
-          const context: SWRInfiniteCacheValue<Data> = { _i: UNDEFINED }
-          if (
-            stalePages &&
-            nextStalePage > stalePages[0] &&
-            get()._s === stalePages
-          ) {
-            // Keep the empty range so requests from before the mutation
-            // still recognize that their page cache writes are stale.
-            context._s = [nextStalePage, stalePages[1]]
+        if (canWritePages()) {
+          const context: SWRInfiniteCacheValue<Data> = {
+            _i: UNDEFINED,
+            _m: Math.max(get()._m ?? 0, data.length)
+          }
+          if (stalePages && nextStalePage > stalePages.start) {
+            context._s = { ...stalePages, start: nextStalePage }
           }
           set(context)
         }
@@ -302,32 +310,62 @@ export const infinite = (<Data, Error>(useSWRNext: SWRHook) =>
         }
         const populateCache =
           'populateCache' in options ? options.populateCache : true
-        if (!shouldRevalidate && populateCache) {
-          mutationOptions.populateCache = (result, current) => {
-            const updated = isFunction(populateCache)
-              ? populateCache(result, current)
-              : (result as Data[])
+        if (!shouldRevalidate) {
+          const invalidatePages = (
+            current: Data[] | undefined,
+            updated: Data[]
+          ) => {
             if (!Array.isArray(current)) return updated
 
-            const firstChangedPage = current.findIndex(
+            const updatedLength = updated?.length ?? 0
+            const firstDifference = current.findIndex(
               (page, index) => !compareRef.current(page, updated?.[index])
             )
-            if (firstChangedPage >= 0) {
-              // The mutation updates the aggregate, so its old per-page cache
-              // cannot be used once the list is resized. Keep the affected
-              // range on this infinite key, since other lists may share pages.
-              const stalePages = get()._s
-              const pending = stalePages && stalePages[0] < stalePages[1]
-              set({
-                _s: pending
-                  ? [
-                      Math.min(firstChangedPage, stalePages[0]),
-                      Math.max(current.length, stalePages[1])
-                    ]
-                  : [firstChangedPage, current.length]
-              })
+            const firstChangedPage =
+              firstDifference >= 0
+                ? firstDifference
+                : Math.min(current.length, updatedLength)
+            if (firstDifference < 0 && current.length === updatedLength) {
+              return updated
             }
+
+            const { _m: loadedPages, _s: stalePages } = get()
+            const pending = stalePages && stalePages.start < stalePages.end
+            // Include hidden pages because a local edit can shift their contents.
+            set({
+              _s: {
+                start: pending
+                  ? Math.min(firstChangedPage, stalePages.start)
+                  : firstChangedPage,
+                end: Math.max(
+                  current.length,
+                  updatedLength,
+                  loadedPages ?? 0,
+                  pending ? stalePages.end : 0
+                ),
+                invalidatedAt: getTimestamp()
+              }
+            })
             return updated
+          }
+          const { optimisticData } = options
+          if (!isUndefined(optimisticData)) {
+            mutationOptions.optimisticData = (committed, displayed) =>
+              invalidatePages(
+                displayed,
+                isFunction(optimisticData)
+                  ? optimisticData(committed, displayed)
+                  : optimisticData
+              )
+          }
+          if (populateCache) {
+            mutationOptions.populateCache = (result, current) =>
+              invalidatePages(
+                current,
+                isFunction(populateCache)
+                  ? populateCache(result, current)
+                  : (result as Data[])
+              )
           }
         }
         return swr.mutate(data, mutationOptions)
@@ -373,7 +411,7 @@ export const infinite = (<Data, Error>(useSWRNext: SWRHook) =>
           >(cache, pageKey)
           // Keep the latest aggregate data in view until stale pages are fetched.
           const pageData =
-            stalePages && i >= stalePages[0] && i < stalePages[1]
+            stalePages && i >= stalePages.start && i < stalePages.end
               ? cachedPages?.[i]
               : pageKey
                 ? getCache().data
